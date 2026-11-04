@@ -38,6 +38,12 @@
       <artifactId>javacv-platform</artifactId>
       <version>${javacv.version}</version>
     </dependency>
+    <!-- Parses the subtitle server's JSON responses -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>2.19.2</version>
+    </dependency>
     <!-- Regression tests, run by mvn verify -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
