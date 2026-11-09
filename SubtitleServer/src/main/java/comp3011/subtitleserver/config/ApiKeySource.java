@@ -44,7 +44,8 @@ public class ApiKeySource {
      */
     @Autowired
     public ApiKeySource(OpenAiProperties properties) {
-        this(properties.keyFile(), System.getenv(ENVIRONMENT_VARIABLE));
+        this(properties.keyFile() == null ? null : Path.of(properties.keyFile()),
+                System.getenv(ENVIRONMENT_VARIABLE));
     }
 
     /**

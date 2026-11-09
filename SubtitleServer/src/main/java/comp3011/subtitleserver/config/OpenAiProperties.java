@@ -9,7 +9,6 @@
 package comp3011.subtitleserver.config;
 
 import java.net.URI;
-import java.nio.file.Path;
 import java.time.Duration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -23,7 +22,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param transcriptionsUrl  OpenAI audio transcriptions endpoint
  * @param model              transcription model, {@code whisper-1} per the brief
  * @param prompt             constant style prompt sent with every request
- * @param keyFile            optional path to a file holding the API key (e.g. {@code key.txt} on the viva USB drive)
+ * @param keyFile            optional operating system path to a file holding the API key; text rather than a
+ *                           {@code Path}, which Spring would resolve as a servlet resource (breaking {@code ../})
  * @param connectTimeout     TCP connect timeout per attempt
  * @param readTimeout        response timeout per attempt
  * @param totalBudget        overall time budget for one transcription across all retries
@@ -34,7 +34,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param permitWait         how long a request waits for an upstream slot before failing with 503
  */
 @ConfigurationProperties(prefix = "openai")
-public record OpenAiProperties(URI transcriptionsUrl, String model, String prompt, Path keyFile,
+public record OpenAiProperties(URI transcriptionsUrl, String model, String prompt, String keyFile,
         Duration connectTimeout, Duration readTimeout, Duration totalBudget, int maxAttempts,
         Duration retryBaseDelay, Duration retryMaxDelay, int maxConcurrentCalls, Duration permitWait) {
 }

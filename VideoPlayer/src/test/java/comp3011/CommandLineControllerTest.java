@@ -17,6 +17,7 @@ import static comp3011.FrameProcessorOption.MOTTLE;
 import static comp3011.FrameProcessorOption.NUMBER;
 import static comp3011.FrameProcessorOption.PEPPER;
 import static comp3011.FrameProcessorOption.SCRATCH;
+import static comp3011.FrameProcessorOption.SUBTITLE;
 import static comp3011.FrameProcessorOption.VIGNETTE;
 import static comp3011.FrameProcessorOption.YELLOW;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -81,6 +82,7 @@ class CommandLineControllerTest {
                 "  -m, --mottle-frames    Add cloudy emulsion mottling",
                 "  -b, --bleed-frames     Bleed light into frames",
                 "  -p, --pepper-frames    Pepper frames with dark spots/blotches",
+                "  -S, --subtitle-frames  Add speech-to-text subtitles to frames",
                 "",
                 "Frame processors are applied in command-line order and may be repeated.",
                 "Example: -nssnfwyvdjmbp numbers, scratches twice, numbers again, flickers,",
@@ -90,6 +92,14 @@ class CommandLineControllerTest {
     }
 
     // -= Effect parsing =-
+    // -S is a frame processor like the others: case-sensitive, stackable, repeatable & ordered
+    @Test
+    void subtitleOptionParsesLikeEveryOtherEffect() {
+        assertEquals(List.of(SUBTITLE), parse("--subtitle-frames", videoPath).getFrameProcessorOptions());
+        assertEquals(List.of(SCRATCH, SUBTITLE, NUMBER, SUBTITLE),
+                parse("-sSnS", videoPath).getFrameProcessorOptions());
+    }
+
     // The brief's four equivalent commands must all yield the same ordered effect list
     @Test
     void briefEquivalentCommandsProduceTheSameEffects() {
@@ -168,6 +178,7 @@ class CommandLineControllerTest {
         assertInstanceOf(FrameMottler.class, MOTTLE.createFrameProcessor());
         assertInstanceOf(FrameBleeder.class, BLEED.createFrameProcessor());
         assertInstanceOf(FramePepperer.class, PEPPER.createFrameProcessor());
+        assertInstanceOf(SubtitleFrameProcessor.class, SUBTITLE.createFrameProcessor());
         assertNotSame(DUST.createFrameProcessor(), DUST.createFrameProcessor());
     }
 }

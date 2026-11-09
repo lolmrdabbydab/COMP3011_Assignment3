@@ -4,12 +4,13 @@
  * 
  * Authors:
  *   1. Simon Ratcliffe, in collaboration with GPT-5.6 Terra
- *   2. <student name and student number insert here upon modification>
+ *   2. Thai Le, a1919965
  *
  * Copyright 2026 Simon Ratcliffe
  */
 package comp3011;
 
+import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
@@ -21,6 +22,8 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelFormat;
+import javafx.scene.image.WritableImage;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
@@ -28,8 +31,13 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Line;
 import javafx.scene.shape.Polygon;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.shape.SVGPath;
 import javafx.scene.shape.StrokeLineCap;
+
+import comp3011.subtitles.CueImage;
+import comp3011.subtitles.SubtitleCue;
+import comp3011.subtitles.SubtitleRenderer;
 
 /**
  * The view part of the video player model-view-controller architecture.
@@ -40,6 +48,13 @@ import javafx.scene.shape.StrokeLineCap;
  * and tooltips. It exposes controls and display-update methods for
  * {@link VideoPlayerController}, but contains no playback logic (which all lives
  * in the controller).
+ * </p>
+ *
+ * <p>
+ * Assignment 3 adds the subtitle toggle button (right of the mute button, same size and shape, "CC" icon struck
+ * through when off) and a mouse-transparent subtitle layer over the video. The layer draws the cue the model passes in,
+ * using the same {@link SubtitleRenderer} image the frame workers burn into frames, placed and scaled in frame
+ * coordinates so it lines up with the letterboxed video at any window size. JavaFX thread only.
  * </p>
  */
 public class VideoPlayerView {
@@ -57,12 +72,18 @@ public class VideoPlayerView {
     private final Button forwardFiveButton;
     private final Button stopButton;
     private final Button audioButton;
+    private final Button subtitleButton;
+    private final Pane subtitleLayer = new Pane();
+    private final ImageView subtitleView = new ImageView();
+    private SubtitleCue shownCue;
+    private CueImage shownCueImage;
 
     public VideoPlayerView() {
         imageView.setPreserveRatio(true);
         imageView.setSmooth(false);
 
-        videoPane = new StackPane(imageView);
+        configureSubtitleLayer();
+        videoPane = new StackPane(imageView, subtitleLayer);
         videoPane.setStyle("-fx-background-color: black;");
         videoPane.setMinSize(0, 0);
         videoPane.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -75,6 +96,7 @@ public class VideoPlayerView {
         forwardFiveButton = iconButton(createLoopIcon(true, "5"));
         stopButton = iconButton(createStopIcon());
         audioButton = iconButton(createAudioIcon(false));
+        subtitleButton = iconButton(createSubtitleIcon(false));
         setPlaybackControlsDisabled(true);
 
         HBox controls = new HBox(
@@ -85,6 +107,7 @@ public class VideoPlayerView {
                 forwardFiveButton,
                 stopButton,
                 audioButton,
+                subtitleButton,
                 statusLabel);
 
         controls.setPadding(new Insets(10));
@@ -127,6 +150,10 @@ public class VideoPlayerView {
         return audioButton;
     }
 
+    public Button getSubtitleButton() {
+        return subtitleButton;
+    }
+
     public void setStatus(String status) {
         statusLabel.setText(status);
     }
@@ -151,6 +178,32 @@ public class VideoPlayerView {
         audioButton.setGraphic(createAudioIcon(audioEnabled));
     }
 
+    public void showSubtitlesEnabled(boolean subtitlesEnabled) {
+        subtitleButton.setGraphic(createSubtitleIcon(subtitlesEnabled));
+    }
+
+    /**
+     * Shows a subtitle over the video, or removes it; called for every displayed frame, so unchanged cues are skipped.
+     *
+     * @param cue the cue for the frame on screen, or null for none
+     */
+    public void showSubtitle(SubtitleCue cue) {
+        Image frame = imageView.getImage();
+        if (cue == null || frame == null) {
+            shownCue = null;
+            shownCueImage = null;
+            subtitleView.setImage(null);
+            return;
+        }
+        if (cue.equals(shownCue)) {
+            return;
+        }
+        shownCue = cue;
+        shownCueImage = SubtitleRenderer.SHARED.render(cue, (int) frame.getWidth(), (int) frame.getHeight());
+        subtitleView.setImage(toFxImage(shownCueImage));
+        layoutSubtitle();
+    }
+
     public void setPlaybackControlsDisabled(boolean disabled) {
         startOverButton.setDisable(disabled);
         backFiveButton.setDisable(disabled);
@@ -158,6 +211,37 @@ public class VideoPlayerView {
         forwardFiveButton.setDisable(disabled);
         stopButton.setDisable(disabled);
         audioButton.setDisable(disabled);
+        subtitleButton.setDisable(disabled);
+    }
+
+    // -= Subtitle layer =-
+    // Unmanaged image on a click-through layer, re-placed whenever the letterboxed video moves or resizes
+    private void configureSubtitleLayer() {
+        subtitleLayer.setMouseTransparent(true);
+        subtitleView.setManaged(false);
+        subtitleView.setSmooth(true);
+        subtitleLayer.getChildren().add(subtitleView);
+        imageView.boundsInParentProperty().addListener((_, _, _) -> layoutSubtitle());
+    }
+
+    // Frame pixels map to screen pixels by the same scale & offset as the video itself
+    private void layoutSubtitle() {
+        Image frame = imageView.getImage();
+        if (shownCueImage == null || frame == null || frame.getWidth() <= 0) {
+            return;
+        }
+        Bounds video = imageView.getBoundsInParent();
+        double scale = video.getWidth() / frame.getWidth();
+        subtitleView.setFitWidth(shownCueImage.width() * scale);
+        subtitleView.setFitHeight(shownCueImage.height() * scale);
+        subtitleView.relocate(video.getMinX() + shownCueImage.x() * scale, video.getMinY() + shownCueImage.y() * scale);
+    }
+
+    private static Image toFxImage(CueImage cueImage) {
+        WritableImage image = new WritableImage(cueImage.width(), cueImage.height());
+        image.getPixelWriter().setPixels(0, 0, cueImage.width(), cueImage.height(), PixelFormat.getIntArgbInstance(),
+                cueImage.argb(), 0, cueImage.width());
+        return image;
     }
 
     // There are a bunch of tooltip handling methods starting from here. We want to use tooltips so that people with
@@ -169,6 +253,7 @@ public class VideoPlayerView {
         setButtonTooltip(forwardFiveButton, "[RIGHT]");
         setButtonTooltip(stopButton, "[ESC]");
         setButtonTooltip(audioButton, "[A]");
+        setButtonTooltip(subtitleButton, "[S]");
     }
 
     private void setButtonTooltip(Button button, String text) {
@@ -335,6 +420,36 @@ public class VideoPlayerView {
             pane.getChildren().addAll(slashDown, slashUp);
         }
 
+        return pane;
+    }
+
+    // Closed-caption "CC" badge; struck through like the mute icon when subtitles are off
+    private Node createSubtitleIcon(boolean subtitlesEnabled) {
+        Pane pane = new Pane();
+        pane.setMinSize(ICON_SIZE, ICON_SIZE);
+        pane.setPrefSize(ICON_SIZE, ICON_SIZE);
+        pane.setMaxSize(ICON_SIZE, ICON_SIZE);
+
+        Rectangle badge = new Rectangle(3, 7, 22, 14);
+        badge.setArcWidth(5);
+        badge.setArcHeight(5);
+        badge.setFill(subtitlesEnabled ? Color.BLACK : null);
+        badge.setStroke(Color.BLACK);
+        badge.setStrokeWidth(2.0);
+
+        Label letters = new Label("CC");
+        letters.setAlignment(Pos.CENTER);
+        letters.setMinSize(ICON_SIZE, ICON_SIZE);
+        letters.setPrefSize(ICON_SIZE, ICON_SIZE);
+        letters.setMaxSize(ICON_SIZE, ICON_SIZE);
+        letters.setStyle("-fx-font-size: 10px; -fx-font-weight: bold; -fx-text-fill: "
+                + (subtitlesEnabled ? "white;" : "black;"));
+        letters.setMouseTransparent(true);
+        pane.getChildren().addAll(badge, letters);
+
+        if (!subtitlesEnabled) {
+            pane.getChildren().add(audioLine(4, 24, 24, 4));
+        }
         return pane;
     }
 

@@ -10,13 +10,15 @@ package comp3011;
 
 import java.io.File;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -25,7 +27,17 @@ import org.bytedeco.javacv.FFmpegFrameGrabber;
 import org.bytedeco.javacv.Frame;
 import org.bytedeco.javacv.FrameConverter;
 
-// Multi-threaded engine: one decoder thread feeds worker threads that each run a whole frame's effect chain
+/**
+ * Multi-threaded engine: one decoder thread feeds a pool of worker threads that each run a whole frame's effect chain.
+ *
+ * <p>Threads are owned by two executors per playback session (Assignment 3 replaced the raw threads, behaviour
+ * unchanged): a single-thread {@code frame-decoder} executor and a fixed {@code frame-worker} pool below rendering
+ * priority. Hand-offs between them use bounded {@link BlockingQueue}s, and a {@link ReorderBuffer} monitor restores
+ * decode order for the JavaFX thread. The design-correctness argument (bounded memory, order, seek, no deadlock,
+ * shutdown) is in {@code README.md}.
+ *
+ * @param <T> the converted image type handed to the display
+ */
 public class FrameParallelEngine<T> implements PlaybackEngine<T> {
 
     // -= Variables =-
@@ -157,7 +169,12 @@ public class FrameParallelEngine<T> implements PlaybackEngine<T> {
         private final BlockingQueue<SeekRequest> seekRequests = new LinkedBlockingQueue<>();
         // First failure on any engine thread, rethrown on the JavaFX thread by pollFrame
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
-        private final List<Thread> threads = new ArrayList<>();
+        // Owners of every session thread: one decoder, `workerCount` workers below rendering priority
+        private final ExecutorService decoder =
+                Executors.newSingleThreadExecutor(new NamedThreadFactory("frame-decoder"));
+        // Below the JavaFX & render threads, so a saturated machine still repaints every frame (Windows honours this)
+        private final ExecutorService workers =
+                Executors.newFixedThreadPool(workerCount, new NamedThreadFactory("frame-worker", Thread.MIN_PRIORITY));
 
         // Confined to the JavaFX thread: bumped by every seek to tell old frames & audio from new
         private long generation;
@@ -178,31 +195,31 @@ public class FrameParallelEngine<T> implements PlaybackEngine<T> {
             this.audioAvailable = mediaInfo.hasAudio();
         }
 
-        // Thread.start() publishes the grabber & fields above; from then on only the decoder touches them
+        // Submitting to an executor publishes the grabber & fields above; from then on only the decoder touches them
         void startThreads() {
-            threads.add(Thread.ofPlatform().daemon().name("frame-decoder").start(this::decode));
-            // Below the JavaFX & render threads, so a saturated machine still repaints every frame (Windows honours this)
-            Thread.Builder workerBuilder =
-                    Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("frame-worker-", 0);
+            decoder.execute(this::decode);
             for (int index = 0; index < workerCount; index++) {
-                threads.add(workerBuilder.start(this::work));
+                workers.execute(this::work);
             }
         }
 
-        // Interrupt wakes every blocked take/put; a worker mid-effect finishes its frame first
+        // shutdownNow interrupts every blocked take/put; a worker mid-effect finishes its frame first
         void stopThreads() {
-            threads.forEach(Thread::interrupt);
-            for (Thread thread : threads) {
-                try {
-                    thread.join(THREAD_STOP_TIMEOUT_MS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-                if (thread.isAlive()) {
-                    System.err.println("WARNING: " + thread.getName() + " did not stop within "
+            decoder.shutdownNow();
+            workers.shutdownNow();
+            awaitStopped(decoder, "frame-decoder");
+            awaitStopped(workers, "frame-worker");
+        }
+
+        // A thread that won't stop is reported loudly but never hangs the caller
+        private void awaitStopped(ExecutorService executor, String name) {
+            try {
+                if (!executor.awaitTermination(THREAD_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    System.err.println("WARNING: " + name + " threads did not stop within "
                             + THREAD_STOP_TIMEOUT_MS + " ms");
                 }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
 

@@ -27,7 +27,9 @@ public enum FrameProcessorOption {
     JITTER('j', "jitter-frames", "Randomly displace frames by a few pixels", FrameJitterer::new),
     MOTTLE('m', "mottle-frames", "Add cloudy emulsion mottling", FrameMottler::new),
     BLEED('b', "bleed-frames", "Bleed light into frames", FrameBleeder::new),
-    PEPPER('p', "pepper-frames", "Pepper frames with dark spots/blotches", FramePepperer::new);
+    PEPPER('p', "pepper-frames", "Pepper frames with dark spots/blotches", FramePepperer::new),
+    // Needs the player's subtitles: the model binds each instance to them after creating it
+    SUBTITLE('S', "subtitle-frames", "Add speech-to-text subtitles to frames", SubtitleFrameProcessor::new);
 
     // -= Variables =-
     private final char shortName;

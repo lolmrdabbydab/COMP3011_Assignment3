@@ -25,6 +25,7 @@ import javafx.scene.input.KeyEvent;
  * <p>
  * Wires up events from the {@link VideoPlayerView} to the {@link VideoPlayerModel}.
  * This includes button actions, keyboard shortcuts and display resizing.
+ * Assignment 3 adds the subtitle button and its {@code S} key, and passes the model's overlay cue to the view.
  * </p>
  */
 public class VideoPlayerController {
@@ -45,7 +46,9 @@ public class VideoPlayerController {
                 this::onFrameReady,
                 this::onStatusChanged,
                 this::onPlaybackStateChanged,
-                this::onAudioOutputStateChanged);
+                this::onAudioOutputStateChanged,
+                this::onSubtitlesStateChanged,
+                view::showSubtitle);
 
         view.getStartOverButton().setOnAction(_ -> startOver());
         view.getBackFiveButton().setOnAction(_ -> backFiveSeconds());
@@ -53,7 +56,9 @@ public class VideoPlayerController {
         view.getForwardFiveButton().setOnAction(_ -> forwardFiveSeconds());
         view.getStopButton().setOnAction(_ -> stopAndExit());
         view.getAudioButton().setOnAction(_ -> toggleAudioOutput());
+        view.getSubtitleButton().setOnAction(_ -> toggleSubtitles());
         view.showAudioEnabled(model.isAudioOutputEnabled());
+        view.showSubtitlesEnabled(model.isSubtitlesEnabled());
     }
 
     public void installKeyboardShortcuts(Scene scene) {
@@ -75,6 +80,9 @@ public class VideoPlayerController {
                 event.consume();
             } else if (event.getCode() == KeyCode.A) {
                 toggleAudioOutput();
+                event.consume();
+            } else if (event.getCode() == KeyCode.S) {
+                toggleSubtitles();
                 event.consume();
             }
         });
@@ -113,6 +121,10 @@ public class VideoPlayerController {
         model.toggleAudioOutput();
     }
 
+    private void toggleSubtitles() {
+        model.toggleSubtitles();
+    }
+
     private void stopAndExit() {
         model.stopPlayback();
         javafx.application.Platform.exit();
@@ -140,5 +152,9 @@ public class VideoPlayerController {
 
     private void onAudioOutputStateChanged(boolean audioOutputEnabled) {
         view.showAudioEnabled(audioOutputEnabled);
+    }
+
+    private void onSubtitlesStateChanged(boolean subtitlesEnabled) {
+        view.showSubtitlesEnabled(subtitlesEnabled);
     }
 }

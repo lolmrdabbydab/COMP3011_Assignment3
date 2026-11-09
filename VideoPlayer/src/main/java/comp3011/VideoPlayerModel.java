@@ -12,6 +12,7 @@ package comp3011;
 
 import java.io.File;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.function.BiConsumer;
@@ -23,6 +24,11 @@ import javafx.animation.AnimationTimer;
 import javafx.application.Platform;
 import javafx.scene.image.Image;
 
+import comp3011.subtitles.HttpSubtitleClient;
+import comp3011.subtitles.SubtitleCue;
+import comp3011.subtitles.SubtitlePlayback;
+import comp3011.subtitles.SubtitleScheduler;
+
 /**
  * The model part of the video player model-view-controller architecture.
  *
@@ -32,6 +38,14 @@ import javafx.scene.image.Image;
  * to a {@link PlaybackEngine}. It publishes decoded frames and playback state through
  * callbacks supplied by its owning {@link VideoPlayerController}, keeping it
  * decoupled from the JavaFX view.
+ * </p>
+ *
+ * <p>
+ * Subtitles (Assignment 3): owns a {@link SubtitlePlayback} (the on/off switch and the background fetching), reports
+ * every displayed frame's media time to it, and decides where subtitles are drawn. {@code -S} instances in the middle
+ * of the effect stack are drawn by the frame workers, so later effects apply to them; {@code -S} at the end of the
+ * stack, or subtitles switched on without {@code -S}, are drawn at display time over the video, so toggling is
+ * instant. All of this runs on the JavaFX thread.
  * </p>
  */
 public class VideoPlayerModel {
@@ -51,6 +65,11 @@ public class VideoPlayerModel {
     private final Consumer<String> statusChangedHandler;
     private final BiConsumer<Boolean, Boolean> playbackStateChangedHandler;
     private final Consumer<Boolean> audioOutputStateChangedHandler;
+    private final Consumer<Boolean> subtitlesStateChangedHandler;
+    private final Consumer<SubtitleCue> overlaySubtitleHandler;
+    private final SubtitlePlayback subtitles;
+    // True when subtitles are drawn at display time (trailing -S, or no -S at all) rather than only by workers
+    private final boolean subtitlesOverlaid;
 
     // This is the critical wiring that allows the framework (JavaFX) to call
     // into our model logic every time it goes around its event loop. Every GUI
@@ -85,6 +104,7 @@ public class VideoPlayerModel {
     private long playbackStartNs;
     private long pauseStartedNs;
     private long relativeSeekBaseUs = NO_SEEK_REQUEST;
+    private long lastShownMediaUs; // Media time of the frame on screen, for the overlay & subtitle fetching
 
     public VideoPlayerModel(
             boolean audioEnabled,
@@ -93,18 +113,41 @@ public class VideoPlayerModel {
             Consumer<Image> frameReadyHandler,
             Consumer<String> statusChangedHandler,
             BiConsumer<Boolean, Boolean> playbackStateChangedHandler,
-            Consumer<Boolean> audioOutputStateChangedHandler) {
+            Consumer<Boolean> audioOutputStateChangedHandler,
+            Consumer<Boolean> subtitlesStateChangedHandler,
+            Consumer<SubtitleCue> overlaySubtitleHandler) {
         audioOutputEnabled = audioEnabled;
         this.videoSizeChangedHandler = videoSizeChangedHandler;
         this.frameReadyHandler = frameReadyHandler;
         this.statusChangedHandler = statusChangedHandler;
         this.playbackStateChangedHandler = playbackStateChangedHandler;
         this.audioOutputStateChangedHandler = audioOutputStateChangedHandler;
+        this.subtitlesStateChangedHandler = subtitlesStateChangedHandler;
+        this.overlaySubtitleHandler = overlaySubtitleHandler;
+        // Brief: subtitles start on only when --subtitle-frames was given
+        boolean subtitlesRequested = frameProcessorOptions.contains(FrameProcessorOption.SUBTITLE);
+        this.subtitles = new SubtitlePlayback(new HttpSubtitleClient(HttpSubtitleClient.DEFAULT_ENDPOINT),
+                subtitlesRequested, status -> System.out.println("Subtitles: " + status),
+                SubtitleScheduler.Settings.DEFAULTS);
         // Built once, in command-line order, so each effect's instance index & random seed match the reference
         List<FrameProcessor> frameProcessors = frameProcessorOptions.stream()
                 .map(FrameProcessorOption::createFrameProcessor)
                 .toList();
-        this.engine = createPlaybackEngine(frameProcessors);
+        frameProcessors.stream()
+                .filter(SubtitleFrameProcessor.class::isInstance)
+                .forEach(processor -> ((SubtitleFrameProcessor) processor).bind(subtitles));
+        List<FrameProcessor> workerProcessors = withoutTrailingSubtitles(frameProcessors);
+        this.subtitlesOverlaid = !subtitlesRequested || workerProcessors.size() < frameProcessors.size();
+        this.engine = createPlaybackEngine(workerProcessors);
+    }
+
+    // Trailing -S would only be drawn last anyway; drawing it at display time gives the same picture w/ instant toggling
+    static List<FrameProcessor> withoutTrailingSubtitles(List<FrameProcessor> frameProcessors) {
+        List<FrameProcessor> workerProcessors = new ArrayList<>(frameProcessors);
+        while (!workerProcessors.isEmpty() && workerProcessors.getLast() instanceof SubtitleFrameProcessor) {
+            workerProcessors.removeLast();
+        }
+        return List.copyOf(workerProcessors);
     }
 
     // Engine chosen by system property, not a CLI option, so the help text stays exactly as specified
@@ -188,17 +231,31 @@ public class VideoPlayerModel {
         return audioOutputEnabled;
     }
 
+    // Overlay changes at once; worker-drawn subtitles follow once already-processed frames have been shown
+    public void toggleSubtitles() {
+        subtitles.setEnabled(!subtitles.isEnabled());
+        subtitlesStateChangedHandler.accept(subtitles.isEnabled());
+        showOverlaySubtitle();
+    }
+
+    public boolean isSubtitlesEnabled() {
+        return subtitles.isEnabled();
+    }
+
     public void stopPlayback() {
         closePlaybackResources();
         currentTimestampUs = 0;
         pauseRequested = false;
         notifyStatusChanged("Stopped");
         notifyFrameReady(null);
+        overlaySubtitleHandler.accept(null);
         notifyPlaybackStateChanged();
     }
 
+    // Subtitle threads outlive individual playbacks of the same file, so they stop only here
     public void shutdown() {
         closePlaybackResources();
+        subtitles.close();
     }
 
     private void seekRelative(long offsetUs) {
@@ -223,6 +280,8 @@ public class VideoPlayerModel {
 
         try {
             engine.seek(grabTimestampUs);
+            // Tell the subtitle fetcher now, so the new position is fetched before its first frame arrives
+            subtitles.playheadAt(grabTimestampUs);
             resetPlaybackClock(logicalTimestampUs);
             flushAudioOutput();
             prepareNextFrame();
@@ -245,6 +304,8 @@ public class VideoPlayerModel {
 
         try {
             openPlaybackResources(startTimestampUs);
+            subtitles.open(videoFile);
+            subtitles.playheadAt(startTimestampUs);
             resetPlaybackClock(currentTimestampUs);
             playbackOpen = true;
             playbackTimer.start();
@@ -398,6 +459,15 @@ public class VideoPlayerModel {
         }
 
         notifyFrameReady(frame.image());
+        lastShownMediaUs = frame.mediaTimestampUs();
+        subtitles.playheadAt(lastShownMediaUs);
+        showOverlaySubtitle();
+    }
+
+    // The overlay shows the cue for the frame on screen, or nothing when subtitles are off or drawn by workers
+    private void showOverlaySubtitle() {
+        boolean showing = subtitlesOverlaid && subtitles.isEnabled();
+        overlaySubtitleHandler.accept(showing ? subtitles.cueAt(lastShownMediaUs) : null);
     }
 
     private void queueAudio(PlaybackEngine.AudioPacket audio) {

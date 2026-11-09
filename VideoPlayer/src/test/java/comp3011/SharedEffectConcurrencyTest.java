@@ -29,6 +29,9 @@ import org.bytedeco.javacv.Frame;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import comp3011.subtitles.SubtitleCue;
+import comp3011.subtitles.SubtitleFeed;
+
 // -= Tests =-
 // One effect instance reused by many threads or videos must draw only what the frame & video decide
 class SharedEffectConcurrencyTest {
@@ -54,7 +57,7 @@ class SharedEffectConcurrencyTest {
     @ParameterizedTest
     @EnumSource(FrameProcessorOption.class)
     void sharedInstanceDrawsTheSameFramesOnManyThreadsAsOnOne(FrameProcessorOption option) throws Exception {
-        FrameProcessor effect = option.createFrameProcessor();
+        FrameProcessor effect = createEffect(option);
         effect.initialise(videoInfo(MEDIA_NAME, WIDTH, HEIGHT));
 
         long[] serialChecksums = processSerially(effect, WIDTH, HEIGHT, forwardOrder());
@@ -73,7 +76,7 @@ class SharedEffectConcurrencyTest {
     @ParameterizedTest
     @EnumSource(FrameProcessorOption.class)
     void reinitialisedInstanceDrawsTheSameInAnyFrameOrder(FrameProcessorOption option) throws Exception {
-        FrameProcessor effect = option.createFrameProcessor();
+        FrameProcessor effect = createEffect(option);
         effect.initialise(videoInfo(PREVIOUS_MEDIA_NAME, PREVIOUS_WIDTH, PREVIOUS_HEIGHT));
         // Ends on frame 0 so anything cached per frame range is left holding the previous video's start
         processSerially(effect, PREVIOUS_WIDTH, PREVIOUS_HEIGHT, reverseOrder());
@@ -84,6 +87,36 @@ class SharedEffectConcurrencyTest {
 
         assertEquals(List.of(), differentFrames(reverseChecksums, forwardChecksums),
                 option + " drew frames differently right after initialise for another video");
+    }
+
+    // -= Effects =-
+    // The subtitle effect needs subtitles: a stub feed w/ a new two-line cue every 2 s, gaps in between
+    private static FrameProcessor createEffect(FrameProcessorOption option) {
+        FrameProcessor effect = option.createFrameProcessor();
+        if (effect instanceof SubtitleFrameProcessor subtitleEffect) {
+            subtitleEffect.bind(new StubSubtitleFeed());
+        }
+        return effect;
+    }
+
+    /**
+     * Test double for the player's subtitles: always on, cue {@code k} shown from {@code 2k} s to {@code 2k + 1.5} s.
+     */
+    private static final class StubSubtitleFeed implements SubtitleFeed {
+        @Override
+        public boolean isShowing() {
+            return true;
+        }
+
+        @Override
+        public SubtitleCue cueAt(long mediaUs) {
+            long cue = mediaUs / 2_000_000;
+            long start = cue * 2_000_000;
+            return mediaUs < start + 1_500_000
+                    ? new SubtitleCue(start, start + 1_500_000, List.of("Cue " + cue + ", drawn by many threads,",
+                            "and the same every time."))
+                    : null;
+        }
     }
 
     // -= Passes =-
