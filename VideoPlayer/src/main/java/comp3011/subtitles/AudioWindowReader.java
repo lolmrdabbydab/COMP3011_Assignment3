@@ -177,7 +177,14 @@ public final class AudioWindowReader implements WindowSource {
         } catch (FrameGrabber.Exception e) {
             throw new IOException("Cannot read audio for subtitles: " + e.getMessage(), e);
         }
-        return written == out.length ? out : Arrays.copyOf(out, written);
+        if (written == out.length) {
+            return out;
+        }
+        // A pulled drive looks like end of file to FFmpeg: never upload the cut-short audio as a whole window
+        if (!media.canRead()) {
+            throw new IOException("Media was lost while reading audio for subtitles: " + media.getName());
+        }
+        return Arrays.copyOf(out, written);
     }
 
     // Handles packed (one buffer) and planar (one buffer per channel) sample layouts

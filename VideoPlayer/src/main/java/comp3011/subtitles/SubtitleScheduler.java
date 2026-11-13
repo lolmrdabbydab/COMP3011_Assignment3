@@ -39,7 +39,10 @@ import comp3011.NamedThreadFactory;
  * {@code lookaheadWindows}; it starts the first wanted window that is neither done, in flight, nor waiting out a retry
  * delay, up to {@code maxRequestsInFlight} at once. A seek just moves the playhead, so the new position is fetched next;
  * windows already transcribed are never fetched again (client-side cache). Failures wait with capped exponential
- * backoff plus jitter (unavailable) or a long fixed delay (rejected), then are retried automatically. While disabled,
+ * backoff plus jitter (unavailable) or a long fixed delay (rejected), then are retried automatically; one success, or
+ * switching subtitles on, retries every waiting window at once, so recovery doesn't sit out old delays. An outage stays
+ * reported until a success, so the message can't flicker during retries. Unreadable media is retried on one timer, not
+ * once per displayed frame. While disabled,
  * no new audio is uploaded (privacy and cost). Status changes are reported to a listener on the scheduler thread.
  *
  * <p><b>Shutdown.</b> {@link #close()} posts a final task that marks the scheduler closed and closes the decoder on its
@@ -60,8 +63,8 @@ public final class SubtitleScheduler implements AutoCloseable {
     public record Settings(int lookaheadWindows, int maxRequestsInFlight, Duration firstRetryDelay,
             Duration maxRetryDelay, Duration rejectedRetryDelay) {
 
-        /** About 24 s of read-ahead, two uploads at once, retries from 1 s up to 15 s, 30 s after a rejection. */
-        public static final Settings DEFAULTS = new Settings(2, 2, Duration.ofSeconds(1), Duration.ofSeconds(15),
+        /** About 24 s of read-ahead, two uploads at once, retries from 1 s up to 5 s, 30 s after a rejection. */
+        public static final Settings DEFAULTS = new Settings(2, 2, Duration.ofSeconds(1), Duration.ofSeconds(5),
                 Duration.ofSeconds(30));
     }
 
@@ -96,6 +99,9 @@ public final class SubtitleScheduler implements AutoCloseable {
     private boolean closed;
     private int inFlight;
     private boolean mediaUnavailable;
+    private long mediaRetryAtNs;
+    private boolean serviceFailing;
+    private boolean serviceRejected;
     private SubtitleStatus status;
 
     // -= Constructors =-
@@ -132,6 +138,9 @@ public final class SubtitleScheduler implements AutoCloseable {
     public void setEnabled(boolean on) {
         post(() -> {
             enabled = on;
+            if (on) {
+                retryWaitingWindowsNow();
+            }
             reconcile();
         });
     }
@@ -199,9 +208,11 @@ public final class SubtitleScheduler implements AutoCloseable {
             updateStatus();
             return;
         }
-        if (enabled) {
+        long now = System.nanoTime();
+        // Playhead reports arrive every frame: they must not each retry an unreadable file
+        boolean waitingForMedia = mediaUnavailable && now < mediaRetryAtNs;
+        if (enabled && !waitingForMedia) {
             try {
-                long now = System.nanoTime();
                 wanted = wantedWindows();
                 for (int index : wanted) {
                     if (inFlight >= settings.maxRequestsInFlight()) {
@@ -217,6 +228,7 @@ public final class SubtitleScheduler implements AutoCloseable {
             } catch (IOException e) {
                 log.log(System.Logger.Level.WARNING, "Subtitle audio unreadable, retrying: " + e.getMessage());
                 mediaUnavailable = true;
+                mediaRetryAtNs = System.nanoTime() + MEDIA_RETRY_DELAY.toNanos();
                 schedule(this::reconcile, MEDIA_RETRY_DELAY);
             }
         }
@@ -268,6 +280,9 @@ public final class SubtitleScheduler implements AutoCloseable {
         inFlight--;
         windows.put(transcript.index(), new WindowState(Phase.READY, 0, 0, false, transcript));
         publishTimeline();
+        serviceFailing = false;
+        serviceRejected = false;
+        retryWaitingWindowsNow();
         reconcile();
     }
 
@@ -276,6 +291,8 @@ public final class SubtitleScheduler implements AutoCloseable {
             return;
         }
         inFlight--;
+        serviceFailing = true;
+        serviceRejected = rejected;
         Duration delay = rejected ? settings.rejectedRetryDelay() : backoff(failures);
         windows.put(index, new WindowState(Phase.FAILED, failures, System.nanoTime() + delay.toNanos(), rejected,
                 null));
@@ -283,6 +300,14 @@ public final class SubtitleScheduler implements AutoCloseable {
                 + "), retrying in " + delay.toMillis() + " ms: " + cause.getMessage());
         schedule(this::reconcile, delay);
         reconcile();
+    }
+
+    // The service answered or the user asked again, so old backoff delays no longer mean anything
+    private void retryWaitingWindowsNow() {
+        long now = System.nanoTime();
+        windows.replaceAll((_, state) -> state.phase() == Phase.FAILED
+                ? new WindowState(Phase.FAILED, 0, now, state.rejected(), null)
+                : state);
     }
 
     // Capped exponential growth, then half randomised so many players don't retry in lock-step
@@ -325,23 +350,19 @@ public final class SubtitleScheduler implements AutoCloseable {
         if (source.windowCount() == 0) {
             return SubtitleStatus.NO_AUDIO;
         }
-        boolean rejected = false;
-        boolean retrying = false;
-        for (int index : wanted) {
-            WindowState state = windows.get(index);
-            if (state != null && state.phase() == Phase.FAILED) {
-                rejected |= state.rejected();
-                retrying = true;
-            }
+        boolean currentReady = !wanted.isEmpty() && isReady(wanted.getFirst());
+        if (!serviceFailing || (!wanted.isEmpty() && wanted.stream().allMatch(this::isReady))) {
+            return currentReady ? SubtitleStatus.READY : SubtitleStatus.LOADING;
         }
-        if (rejected) {
+        if (serviceRejected) {
             return SubtitleStatus.REJECTED;
         }
-        if (retrying) {
-            return SubtitleStatus.RETRYING;
-        }
-        WindowState current = wanted.isEmpty() ? null : windows.get(wanted.getFirst());
-        return current != null && current.phase() == Phase.READY ? SubtitleStatus.READY : SubtitleStatus.LOADING;
+        return currentReady ? SubtitleStatus.RETRYING : SubtitleStatus.OFFLINE;
+    }
+
+    private boolean isReady(int index) {
+        WindowState state = windows.get(index);
+        return state != null && state.phase() == Phase.READY;
     }
 
     // Posting after close is expected (late results, late playhead reports): dropping them is the stale-result rule

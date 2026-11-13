@@ -52,7 +52,8 @@ import comp3011.subtitles.SubtitleRenderer;
  *
  * <p>
  * Assignment 3 adds the subtitle toggle button (right of the mute button, same size and shape, "CC" icon struck
- * through when off) and a mouse-transparent subtitle layer over the video. The layer draws the cue the model passes in,
+ * through when off, with an orange warning triangle while subtitles have a problem) and a mouse-transparent subtitle
+ * layer over the video. The layer draws the cue the model passes in,
  * using the same {@link SubtitleRenderer} image the frame workers burn into frames, placed and scaled in frame
  * coordinates so it lines up with the letterboxed video at any window size. JavaFX thread only.
  * </p>
@@ -76,6 +77,8 @@ public class VideoPlayerView {
     private final Pane subtitleLayer = new Pane();
     private final ImageView subtitleView = new ImageView();
     private SubtitleCue shownCue;
+    private boolean subtitlesShownOn;
+    private boolean subtitleWarningShown;
     private CueImage shownCueImage;
 
     public VideoPlayerView() {
@@ -179,7 +182,24 @@ public class VideoPlayerView {
     }
 
     public void showSubtitlesEnabled(boolean subtitlesEnabled) {
-        subtitleButton.setGraphic(createSubtitleIcon(subtitlesEnabled));
+        subtitlesShownOn = subtitlesEnabled;
+        refreshSubtitleIcon();
+    }
+
+    /**
+     * Shows or clears the warning on the subtitle button; the reason is in the status line.
+     *
+     * @param warning true while subtitles have a problem
+     */
+    public void showSubtitleWarning(boolean warning) {
+        subtitleWarningShown = warning;
+        refreshSubtitleIcon();
+    }
+
+    private void refreshSubtitleIcon() {
+        Node icon = createSubtitleIcon(subtitlesShownOn);
+        icon.setMouseTransparent(true);
+        subtitleButton.setGraphic(icon);
     }
 
     /**
@@ -449,6 +469,12 @@ public class VideoPlayerView {
 
         if (!subtitlesEnabled) {
             pane.getChildren().add(audioLine(4, 24, 24, 4));
+        }
+        if (subtitlesEnabled && subtitleWarningShown) {
+            Polygon warning = new Polygon(22, 0, 28, 11, 16, 11);
+            warning.setFill(Color.ORANGE);
+            warning.setStroke(Color.BLACK);
+            pane.getChildren().add(warning);
         }
         return pane;
     }

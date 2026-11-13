@@ -18,8 +18,10 @@ public enum SubtitleStatus {
     LOADING,
     /** Subtitles for the current position are available. */
     READY,
-    /** The subtitle service can't be reached right now; retrying automatically. */
+    /** The subtitle service is failing, but the current position already has subtitles; retrying automatically. */
     RETRYING,
+    /** The subtitle service is failing and the current position has no subtitles; retrying automatically. */
+    OFFLINE,
     /** The subtitle service refused the requests (e.g. bad API key); retrying slowly. */
     REJECTED,
     /** The media file can't be read (e.g. the drive was removed); retrying automatically. */

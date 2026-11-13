@@ -48,7 +48,8 @@ public class VideoPlayerController {
                 this::onPlaybackStateChanged,
                 this::onAudioOutputStateChanged,
                 this::onSubtitlesStateChanged,
-                view::showSubtitle);
+                view::showSubtitle,
+                view::showSubtitleWarning);
 
         view.getStartOverButton().setOnAction(_ -> startOver());
         view.getBackFiveButton().setOnAction(_ -> backFiveSeconds());

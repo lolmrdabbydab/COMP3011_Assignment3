@@ -109,9 +109,48 @@ class SubtitleSchedulerTest {
         start(new StubWindowSource(3, 0), true).playheadAt(0);
 
         await("recovered", () -> shows(scheduler, 0) && shows(scheduler, 1) && shows(scheduler, 2));
-        assertTrue(statuses.contains(SubtitleStatus.RETRYING), "the outage was reported: " + statuses);
+        assertTrue(statuses.contains(SubtitleStatus.OFFLINE), "the outage was reported: " + statuses);
         assertEquals(SubtitleStatus.READY, statuses.getLast());
         assertTrue(client.requested.size() >= 8, "failed windows were retried: " + client.requested);
+    }
+
+    @Test
+    void unreadableMediaIsRetriedOnATimerNotOncePerDisplayedFrame() throws Exception {
+        StubWindowSource source = new StubWindowSource(5, Integer.MAX_VALUE);
+        start(source, true);
+        for (int frame = 0; frame < 100; frame++) {
+            scheduler.playheadAt(frame * 41_708L);
+            Thread.sleep(3);
+        }
+
+        assertTrue(source.readAttempts.get() <= 3, "read attempts in 0.3 s: " + source.readAttempts.get());
+    }
+
+    @Test
+    void anOutageMessageDoesNotFlickerAwayDuringEachRetry() throws Exception {
+        client.respondAfter(Duration.ofMillis(30));
+        client.failNext(1_000);
+        start(new StubWindowSource(1, 0), true).playheadAt(0);
+        await("several rounds of retries", () -> client.requested.size() >= 10);
+
+        List<SubtitleStatus> seen = List.copyOf(statuses);
+        int reported = 0;
+        while (reported < seen.size() && seen.get(reported) == SubtitleStatus.LOADING) {
+            reported++;
+        }
+        assertTrue(reported < seen.size(), "the outage was reported: " + seen);
+        assertFalse(seen.subList(reported, seen.size()).contains(SubtitleStatus.LOADING), "flickered: " + seen);
+    }
+
+    @Test
+    void theFirstSuccessRetriesEveryWindowWaitingOutTheOutage() throws Exception {
+        SubtitleScheduler.Settings slowRetries = new SubtitleScheduler.Settings(2, 2,
+                Duration.ofSeconds(20), Duration.ofSeconds(20), Duration.ofSeconds(20));
+        client.failNext(2);
+        StubWindowSource source = new StubWindowSource(3, 0);
+        scheduler = new SubtitleScheduler(() -> source, client, statuses::add, slowRetries, true);
+
+        await("failed windows fetched long before their 20 s delay", () -> shows(scheduler, 0) && shows(scheduler, 1));
     }
 
     @Test

@@ -21,13 +21,16 @@ import java.util.function.Consumer;
 import org.bytedeco.javacv.JavaFXFrameConverter;
 
 import javafx.animation.AnimationTimer;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.scene.image.Image;
+import javafx.util.Duration;
 
 import comp3011.subtitles.HttpSubtitleClient;
 import comp3011.subtitles.SubtitleCue;
 import comp3011.subtitles.SubtitlePlayback;
 import comp3011.subtitles.SubtitleScheduler;
+import comp3011.subtitles.SubtitleStatus;
 
 /**
  * The model part of the video player model-view-controller architecture.
@@ -47,11 +50,19 @@ import comp3011.subtitles.SubtitleScheduler;
  * stack, or subtitles switched on without {@code -S}, are drawn at display time over the video, so toggling is
  * instant. All of this runs on the JavaFX thread.
  * </p>
+ *
+ * <p>
+ * Resilience (Assignment 3): every status message goes through {@link PlaybackHealth}. When the media is lost (FFmpeg
+ * reports that as end of file), playback stops on the last frame, {@link MediaRecovery} watches for the file, and
+ * playback resumes at that position by itself; pause and seek pressed meanwhile apply when it resumes.
+ * </p>
  */
 public class VideoPlayerModel {
     private static final long NO_SEEK_REQUEST = -1; // Sentinel value used when no seek position is active.
     private static final long FIVE_SECONDS_US = 5_000_000L;
     private static final long AUDIO_LEAD_NS = 30_000_000L;
+
+    private static final double RECOVERY_NOTICE_SECONDS = 4;
 
     private static final String ENGINE_PROPERTY = "videoplayer.engine";
     private static final String FRAME_PARALLEL_ENGINE = "frame-parallel";
@@ -62,7 +73,8 @@ public class VideoPlayerModel {
     private final Queue<PendingAudio> pendingAudio = new ArrayDeque<>();
     private final BiConsumer<Integer, Integer> videoSizeChangedHandler;
     private final Consumer<Image> frameReadyHandler;
-    private final Consumer<String> statusChangedHandler;
+    private final PlaybackHealth health;
+    private final MediaRecovery mediaRecovery = new MediaRecovery(Platform::runLater);
     private final BiConsumer<Boolean, Boolean> playbackStateChangedHandler;
     private final Consumer<Boolean> audioOutputStateChangedHandler;
     private final Consumer<Boolean> subtitlesStateChangedHandler;
@@ -104,6 +116,7 @@ public class VideoPlayerModel {
     private long playbackStartNs;
     private long pauseStartedNs;
     private long relativeSeekBaseUs = NO_SEEK_REQUEST;
+    private boolean resumingAfterMediaLoss; // True only while reopening media that came back
     private long lastShownMediaUs; // Media time of the frame on screen, for the overlay & subtitle fetching
 
     public VideoPlayerModel(
@@ -115,11 +128,13 @@ public class VideoPlayerModel {
             BiConsumer<Boolean, Boolean> playbackStateChangedHandler,
             Consumer<Boolean> audioOutputStateChangedHandler,
             Consumer<Boolean> subtitlesStateChangedHandler,
-            Consumer<SubtitleCue> overlaySubtitleHandler) {
+            Consumer<SubtitleCue> overlaySubtitleHandler,
+            Consumer<Boolean> subtitleWarningHandler) {
         audioOutputEnabled = audioEnabled;
         this.videoSizeChangedHandler = videoSizeChangedHandler;
         this.frameReadyHandler = frameReadyHandler;
-        this.statusChangedHandler = statusChangedHandler;
+        this.health = new PlaybackHealth(statusChangedHandler, subtitleWarningHandler,
+                VideoPlayerModel::afterNoticeDelay);
         this.playbackStateChangedHandler = playbackStateChangedHandler;
         this.audioOutputStateChangedHandler = audioOutputStateChangedHandler;
         this.subtitlesStateChangedHandler = subtitlesStateChangedHandler;
@@ -127,7 +142,7 @@ public class VideoPlayerModel {
         // Brief: subtitles start on only when --subtitle-frames was given
         boolean subtitlesRequested = frameProcessorOptions.contains(FrameProcessorOption.SUBTITLE);
         this.subtitles = new SubtitlePlayback(new HttpSubtitleClient(HttpSubtitleClient.DEFAULT_ENDPOINT),
-                subtitlesRequested, status -> System.out.println("Subtitles: " + status),
+                subtitlesRequested, this::onSubtitleStatus,
                 SubtitleScheduler.Settings.DEFAULTS);
         // Built once, in command-line order, so each effect's instance index & random seed match the reference
         List<FrameProcessor> frameProcessors = frameProcessorOptions.stream()
@@ -139,6 +154,18 @@ public class VideoPlayerModel {
         List<FrameProcessor> workerProcessors = withoutTrailingSubtitles(frameProcessors);
         this.subtitlesOverlaid = !subtitlesRequested || workerProcessors.size() < frameProcessors.size();
         this.engine = createPlaybackEngine(workerProcessors);
+    }
+
+    // Arrives on the subtitle scheduler thread; the monitor is confined to the JavaFX thread
+    private void onSubtitleStatus(SubtitleStatus status) {
+        System.out.println("Subtitles: " + status);
+        Platform.runLater(() -> health.subtitleStatus(status));
+    }
+
+    private static void afterNoticeDelay(Runnable task) {
+        PauseTransition delay = new PauseTransition(Duration.seconds(RECOVERY_NOTICE_SECONDS));
+        delay.setOnFinished(_ -> task.run());
+        delay.play();
     }
 
     // Trailing -S would only be drawn last anyway; drawing it at display time gives the same picture w/ instant toggling
@@ -200,6 +227,12 @@ public class VideoPlayerModel {
     }
 
     public void togglePause() {
+        // While the media is away this only chooses whether to come back paused
+        if (mediaRecovery.isWaiting()) {
+            pauseRequested = !pauseRequested;
+            notifyPlaybackStateChanged();
+            return;
+        }
         if (!playbackOpen) {
             if (videoFile != null) {
                 startPlayback(displayableSeekTimestamp(currentTimestampUs), false, currentTimestampUs);
@@ -243,6 +276,7 @@ public class VideoPlayerModel {
     }
 
     public void stopPlayback() {
+        mediaRecovery.cancel();
         closePlaybackResources();
         currentTimestampUs = 0;
         pauseRequested = false;
@@ -254,6 +288,7 @@ public class VideoPlayerModel {
 
     // Subtitle threads outlive individual playbacks of the same file, so they stop only here
     public void shutdown() {
+        mediaRecovery.close();
         closePlaybackResources();
         subtitles.close();
     }
@@ -273,6 +308,12 @@ public class VideoPlayerModel {
         long logicalTimestampUs = clampSeekTimestamp(timestampUs);
         long grabTimestampUs = displayableSeekTimestamp(logicalTimestampUs);
 
+        // While the media is away a seek only moves the position to resume from
+        if (mediaRecovery.isWaiting()) {
+            currentTimestampUs = logicalTimestampUs;
+            relativeSeekBaseUs = logicalTimestampUs;
+            return;
+        }
         if (!playbackOpen) {
             startPlayback(grabTimestampUs, pauseRequested, logicalTimestampUs);
             return;
@@ -304,6 +345,8 @@ public class VideoPlayerModel {
 
         try {
             openPlaybackResources(startTimestampUs);
+            mediaRecovery.opened(videoFile);
+            health.mediaLost(false);
             subtitles.open(videoFile);
             subtitles.playheadAt(startTimestampUs);
             resetPlaybackClock(currentTimestampUs);
@@ -369,7 +412,11 @@ public class VideoPlayerModel {
         PlaybackEngine.DecodedFrame<Image> frame = engine.pollFrame();
         if (frame == null) {
             if (engine.isEndOfMedia()) {
-                finishPlayback();
+                if (mediaRecovery.wasInterrupted(videoFile, currentTimestampUs, videoDurationUs)) {
+                    waitForMedia();
+                } else {
+                    finishPlayback();
+                }
             }
             return null;
         }
@@ -530,11 +577,35 @@ public class VideoPlayerModel {
     }
 
     private void handlePlaybackError(Exception e) {
+        // A missing file is recoverable, as is a drive that's mounted but not yet ready to reopen
+        if (resumingAfterMediaLoss || !mediaRecovery.isIntact(videoFile)) {
+            System.err.println("Media unavailable, waiting for it: " + e.getMessage());
+            waitForMedia();
+            return;
+        }
         e.printStackTrace();
         closePlaybackResources();
         pauseRequested = false;
-        notifyStatusChanged("Error: " + e.getMessage());
+        health.playbackError("Error: " + e.getMessage());
         notifyPlaybackStateChanged();
+    }
+
+    // The last frame stays on screen; position & paused state are kept for the return
+    private void waitForMedia() {
+        closePlaybackResources();
+        relativeSeekBaseUs = currentTimestampUs;
+        health.mediaLost(true);
+        mediaRecovery.awaitReturn(videoFile, currentTimestampUs, this::resumeAfterMediaLoss);
+        notifyPlaybackStateChanged();
+    }
+
+    private void resumeAfterMediaLoss() {
+        resumingAfterMediaLoss = true;
+        try {
+            startPlayback(displayableSeekTimestamp(currentTimestampUs), pauseRequested, currentTimestampUs);
+        } finally {
+            resumingAfterMediaLoss = false;
+        }
     }
 
     private void closePlaybackResources() {
@@ -593,11 +664,11 @@ public class VideoPlayerModel {
     }
 
     private void notifyStatusChanged(String status) {
-        statusChangedHandler.accept(status);
+        health.normalStatus(status);
     }
 
     private void notifyPlaybackStateChanged() {
-        playbackStateChangedHandler.accept(playbackOpen, pauseRequested);
+        playbackStateChangedHandler.accept(playbackOpen || mediaRecovery.isWaiting(), pauseRequested);
     }
 
     private void notifyAudioOutputStateChanged() {

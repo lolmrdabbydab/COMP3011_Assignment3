@@ -8,6 +8,7 @@
  */
 package comp3011.subtitleserver.transcription;
 
+import java.io.IOException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -21,6 +22,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import comp3011.subtitleserver.config.ApiKeySource;
@@ -114,6 +116,12 @@ public class OpenAiTranscriptionClient implements TranscriptionService {
             throw classify(httpError);
         } catch (ResourceAccessException networkError) {
             throw new UpstreamUnavailableException("Cannot reach OpenAI: " + networkError.getMessage(), networkError);
+        } catch (RestClientException responseError) {
+            // Network lost while the response body was arriving: retryable, unlike an unreadable response
+            if (responseError.getMostSpecificCause() instanceof IOException) {
+                throw new UpstreamUnavailableException("Lost the connection to OpenAI mid-response", responseError);
+            }
+            throw responseError;
         }
     }
 

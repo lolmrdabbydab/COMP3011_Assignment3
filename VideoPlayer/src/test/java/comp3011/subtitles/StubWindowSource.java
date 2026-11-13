@@ -25,6 +25,7 @@ final class StubWindowSource implements WindowSource {
     private final AtomicInteger failuresLeft;
     final AtomicBoolean closed = new AtomicBoolean();
     final AtomicInteger reads = new AtomicInteger();
+    final AtomicInteger readAttempts = new AtomicInteger();
     volatile String lastThreadName;
 
     StubWindowSource(int count, int failingReads) {
@@ -47,6 +48,7 @@ final class StubWindowSource implements WindowSource {
     @Override
     public AudioWindow read(int index) throws IOException {
         lastThreadName = Thread.currentThread().getName();
+        readAttempts.incrementAndGet();
         if (failuresLeft.getAndDecrement() > 0) {
             throw new IOException("drive removed");
         }

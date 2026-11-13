@@ -24,7 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * Uploads audio windows to the local subtitle server ({@code POST http://localhost:8080/api/v1/subtitles}).
  *
  * <p>Time limits sit on the HTTP client itself: 2 s to connect, 60 s per request (the server's own retry budget is
- * 45 s). Outcome classes follow the server's contract: 200 = words; 503, 429, other 5xx, timeouts and refused
+ * 25 s). Outcome classes follow the server's contract: 200 = words; 503, 429, other 5xx, timeouts and refused
  * connections = {@link SubtitlesUnavailableException} (retry later); 502 and 4xx = {@link SubtitlesRejectedException}.
  * The JDK client and Jackson mapper are thread-safe, so one instance serves every request thread.
  */
