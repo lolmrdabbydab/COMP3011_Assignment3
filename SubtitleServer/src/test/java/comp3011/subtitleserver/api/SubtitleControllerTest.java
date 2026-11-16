@@ -28,6 +28,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import comp3011.subtitleserver.StubTranscriptionService;
 import comp3011.subtitleserver.TestWav;
+import comp3011.subtitleserver.cache.TranscriptCache;
+import comp3011.subtitleserver.cache.TranscriptFiles;
 import comp3011.subtitleserver.subtitles.SubtitleService;
 import comp3011.subtitleserver.transcription.TranscriptionService;
 import comp3011.subtitleserver.transcription.UpstreamRejectedException;
@@ -38,8 +40,10 @@ import comp3011.subtitleserver.usage.UsageMeter;
  * The HTTP contract of both endpoints, with OpenAI replaced by {@link StubTranscriptionService} (injected below):
  * response shape, usage accounting, non-speech filtering, and the error status for every failure type.
  */
-@WebMvcTest(controllers = {SubtitleController.class, UsageController.class})
-@Import({SubtitleService.class, UsageMeter.class, SubtitleControllerTest.StubConfig.class})
+@WebMvcTest(controllers = {SubtitleController.class, UsageController.class},
+        properties = "subtitles.cache-dir=target/test-cache/${random.uuid}")
+@Import({SubtitleService.class, UsageMeter.class, TranscriptCache.class, TranscriptFiles.class,
+        SubtitleControllerTest.StubConfig.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class SubtitleControllerTest {
 
@@ -113,6 +117,19 @@ class SubtitleControllerTest {
                 .andExpect(header().string("Retry-After", "2"))
                 .andExpect(jsonPath("$.message").value("Cannot reach OpenAI"));
         mvc.perform(get("/api/v1/global/usage")).andExpect(content().string("{\"usage\":0.0}"));
+    }
+
+    @Test
+    void repeatAudioIsServedFromTheCacheDuringAnOutageWithoutMoreUsage() throws Exception {
+        mvc.perform(multipart("/api/v1/subtitles").file(wavPart(TestWav.silence(16_000))))
+                .andExpect(jsonPath("$.cached").value(false));
+        stub.failWith(new UpstreamUnavailableException("Cannot reach OpenAI", null));
+
+        mvc.perform(multipart("/api/v1/subtitles").file(wavPart(TestWav.silence(16_000))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cached").value(true))
+                .andExpect(jsonPath("$.segments[0].text").value("Run! Run!"));
+        mvc.perform(get("/api/v1/global/usage")).andExpect(content().string("{\"usage\":12.0}"));
     }
 
     @Test

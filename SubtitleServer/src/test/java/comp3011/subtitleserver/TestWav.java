@@ -36,4 +36,17 @@ public final class TestWav {
                 .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(dataBytes);
         return wav.array();
     }
+
+    /**
+     * A WAV file unlike that of any other marker, so a cache treats it as different audio.
+     *
+     * @param samples number of 16-bit samples, at least 2
+     * @param marker  any number, written into the first two samples
+     * @return the complete file bytes
+     */
+    public static byte[] distinct(int samples, int marker) {
+        byte[] wav = silence(samples);
+        ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN).putInt(44, marker + 1);
+        return wav;
+    }
 }

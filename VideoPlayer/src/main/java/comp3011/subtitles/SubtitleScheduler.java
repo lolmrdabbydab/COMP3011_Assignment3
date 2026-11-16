@@ -39,7 +39,8 @@ import comp3011.NamedThreadFactory;
  * {@code lookaheadWindows}; it starts the first wanted window that is neither done, in flight, nor waiting out a retry
  * delay, up to {@code maxRequestsInFlight} at once. A seek just moves the playhead, so the new position is fetched next;
  * windows already transcribed are never fetched again (client-side cache). Failures wait with capped exponential
- * backoff plus jitter (unavailable) or a long fixed delay (rejected), then are retried automatically; one success, or
+ * backoff plus jitter (unavailable) or a long fixed delay (rejected), then are retried automatically; one fresh
+ * transcription (a cache hit proves nothing about the cloud service, unless it completes everything wanted), or
  * switching subtitles on, retries every waiting window at once, so recovery doesn't sit out old delays. An outage stays
  * reported until a success, so the message can't flicker during retries. Unreadable media is retried on one timer, not
  * once per displayed frame. While disabled,
@@ -280,9 +281,12 @@ public final class SubtitleScheduler implements AutoCloseable {
         inFlight--;
         windows.put(transcript.index(), new WindowState(Phase.READY, 0, 0, false, transcript));
         publishTimeline();
-        serviceFailing = false;
-        serviceRejected = false;
-        retryWaitingWindowsNow();
+        // A cache hit still works while the internet is down, so on its own it isn't proof of recovery
+        if (!transcript.cached() || wanted.stream().allMatch(this::isReady)) {
+            serviceFailing = false;
+            serviceRejected = false;
+            retryWaitingWindowsNow();
+        }
         reconcile();
     }
 

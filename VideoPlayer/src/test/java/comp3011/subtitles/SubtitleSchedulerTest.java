@@ -154,6 +154,18 @@ class SubtitleSchedulerTest {
     }
 
     @Test
+    void aCacheHitDuringAnOutageDoesNotClaimTheServiceIsBack() throws Exception {
+        client.serveFromCache(0);
+        client.failNext(1_000);
+        start(new StubWindowSource(3, 0), true).playheadAt(0);
+        await("cached window shown", () -> shows(scheduler, 0));
+        Thread.sleep(150);
+
+        assertFalse(statuses.contains(SubtitleStatus.READY), "claimed recovery: " + statuses);
+        assertEquals(SubtitleStatus.RETRYING, statuses.getLast());
+    }
+
+    @Test
     void neverMoreUploadsInFlightThanAllowed() throws Exception {
         client.respondAfter(Duration.ofMillis(30));
         start(new StubWindowSource(30, 0), true);

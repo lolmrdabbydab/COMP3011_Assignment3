@@ -31,9 +31,7 @@ import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -43,6 +41,9 @@ import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import comp3011.subtitleserver.TestWav;
 import comp3011.subtitleserver.config.ApiKeySource;
 import comp3011.subtitleserver.config.OpenAiProperties;
@@ -52,7 +53,6 @@ import comp3011.subtitleserver.config.OpenAiProperties;
  * {@code verbose_json} response parses, failures are classified (retry vs reject) correctly, the concurrency cap holds,
  * and the API key never reaches the logs.
  */
-@ExtendWith(OutputCaptureExtension.class)
 class OpenAiTranscriptionClientTest {
 
     // -= Variables =-
@@ -204,13 +204,20 @@ class OpenAiTranscriptionClientTest {
     }
 
     @Test
-    void apiKeyNeverAppearsInLogs(CapturedOutput output) {
+    void apiKeyNeverAppearsInLogs() {
+        // Events, not console text: console logging is asynchronous, so absence there would prove nothing
+        Logger clientLogger = (Logger) LoggerFactory.getLogger(OpenAiTranscriptionClient.class);
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        logged.start();
+        clientLogger.addAppender(logged);
         server.expect(once(), requestTo(URL)).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
         server.expect(once(), requestTo(URL)).andRespond(withSuccess(fixture, MediaType.APPLICATION_JSON));
 
         client.transcribe(TestWav.silence(16_000));
+        clientLogger.detachAppender(logged);
 
-        assertThat(output.getAll()).contains("OpenAI transcribed").doesNotContain(FAKE_KEY);
+        String text = String.join("\n", logged.list.stream().map(ILoggingEvent::getFormattedMessage).toList());
+        assertThat(text).contains("OpenAI transcribed").doesNotContain(FAKE_KEY);
     }
 
     // -= Helpers =-

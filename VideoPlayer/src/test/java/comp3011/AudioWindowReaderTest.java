@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,6 +90,15 @@ class AudioWindowReaderTest {
             for (int i : new int[] {3, 1, 0, 2}) {
                 assertArrayEquals(inOrder[i], reader.read(i).wav(), "window " + i + " read out of order");
             }
+        }
+    }
+
+    @Test
+    void aRenamedCopyGivesTheSameBytesSoTheServerCacheHits() throws Exception {
+        File renamed = Files.copy(clip.toPath(), folder.resolve("Another Name.mp4")).toFile();
+        try (AudioWindowReader original = new AudioWindowReader(clip);
+                AudioWindowReader copy = new AudioWindowReader(renamed)) {
+            assertArrayEquals(original.read(1).wav(), copy.read(1).wav());
         }
     }
 
