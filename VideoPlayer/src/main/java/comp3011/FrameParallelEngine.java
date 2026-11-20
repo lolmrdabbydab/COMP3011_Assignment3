@@ -75,7 +75,7 @@ public class FrameParallelEngine<T> implements PlaybackEngine<T> {
         try {
             mediaInfo = VideoSource.describe(grabber);
             if (startTimestampUs > 0) {
-                grabber.setTimestamp(startTimestampUs);
+                VideoSource.seek(grabber, startTimestampUs);
             }
         } catch (Exception e) {
             // Not yet handed to a decoder thread, so this thread still owns & must close it
@@ -253,7 +253,7 @@ public class FrameParallelEngine<T> implements PlaybackEngine<T> {
                     SeekRequest seek = newestSeek(pendingSeek != null ? pendingSeek : seekRequests.poll());
                     pendingSeek = null;
                     if (seek != null) {
-                        grabber.setTimestamp(seek.timestampUs());
+                        VideoSource.seek(grabber, seek.timestampUs());
                         decodeGeneration = seek.generation();
                         sequence = 0;
                     }
@@ -343,8 +343,10 @@ public class FrameParallelEngine<T> implements PlaybackEngine<T> {
         // -= Worker threads =-
         // Each worker runs a whole frame through every effect, then converts it for display
         private void work() {
-            FrameConverter<T> converter = converterFactory.get();
+            FrameConverter<T> converter = null;
             try {
+                // Inside the try, so even this failure reaches pollFrame
+                converter = converterFactory.get();
                 while (!Thread.currentThread().isInterrupted()) {
                     WorkItem item = workQueue.take();
                     // Decoded before the latest seek: skip the effects & hand the buffer straight back
@@ -366,7 +368,9 @@ public class FrameParallelEngine<T> implements PlaybackEngine<T> {
             } catch (Throwable t) {
                 failure.compareAndSet(null, t);
             } finally {
-                converter.close();
+                if (converter != null) {
+                    converter.close();
+                }
             }
         }
     }

@@ -19,8 +19,8 @@ import java.util.List;
  * 42-character lines or 7 s on screen; so quick lists ("Ohio, Nevada, ...") share one readable cue. When a cue is
  * full, it is split after its last punctuation mark if the first part was spoken over at least 0.5 s, so text breaks
  * at phrase boundaries rather than mid-phrase (a cue shorter than 1 s beats a mid-phrase cut, per S. Ratcliffe's
- * fallback order). A word's timing
- * counts for at most 1.2 s, because the service stretches a final word over the music that follows it. Each cue
+ * fallback order). A word's timing counts for at most 1.2 s, because the service stretches a final word over the music
+ * that follows it. Each cue
  * appears when its first word is spoken and stays until 0.3 s after its last word, held for at least 1 s and at most
  * 7 s, but always ends before the next cue starts (a cue may then be shorter than 1 s rather than overlap or drop
  * text). Guidelines simplified from the Netflix/DCMP timed-text guides cited in the brief. Stateless and thread-safe.
@@ -36,9 +36,8 @@ public final class CueBuilder {
     static final long MAX_DISPLAY_US = 7_000_000L;
     static final long LINGER_US = 300_000L;
     static final long GAP_BEFORE_NEXT_US = 40_000L;
-    static final int MAX_CUE_CHARS = 2 * LineBreaker.MAX_LINE_CHARS;
-    private static final String SENTENCE_END = ".!?…";
-    private static final String PHRASE_END = ",;:.!?…";
+    private static final String SENTENCE_END = ".!?…。．！？";
+    private static final String PHRASE_END = ",;:.!?…、。，．！？：；";
 
     private enum Break { NONE, NATURAL, FULL }
 
@@ -104,7 +103,7 @@ public final class CueBuilder {
         if (pause || sentenceDone) {
             return Break.NATURAL;
         }
-        boolean tooLong = text(current).length() + 1 + next.text().length() > MAX_CUE_CHARS;
+        boolean tooLong = !LineBreaker.fitsOnTwoLines(WordSpacing.join(text(current), next.text()));
         boolean tooSlow = spokenEnd(next) + LINGER_US - cueStart > MAX_DISPLAY_US;
         return tooLong || tooSlow ? Break.FULL : Break.NONE;
     }
@@ -133,13 +132,10 @@ public final class CueBuilder {
     }
 
     private static String text(List<TimedWord> phrase) {
-        StringBuilder text = new StringBuilder();
+        String text = "";
         for (TimedWord word : phrase) {
-            if (!text.isEmpty()) {
-                text.append(' ');
-            }
-            text.append(word.text());
+            text = WordSpacing.join(text, word.text());
         }
-        return text.toString();
+        return text;
     }
 }

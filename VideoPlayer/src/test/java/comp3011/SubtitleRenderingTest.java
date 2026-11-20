@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -162,8 +163,17 @@ class SubtitleRenderingTest {
         FrameProcessor subtitleBeforeBleed = new SubtitleFrameProcessor();
 
         assertEquals(List.of(number, subtitleBeforeBleed, bleed), VideoPlayerModel.withoutTrailingSubtitles(
-                List.of(number, subtitleBeforeBleed, bleed, new SubtitleFrameProcessor(), new SubtitleFrameProcessor())));
+                List.of(number, subtitleBeforeBleed, bleed, new SubtitleFrameProcessor(),
+                        new SubtitleFrameProcessor())));
         assertEquals(List.of(), VideoPlayerModel.withoutTrailingSubtitles(List.of(new SubtitleFrameProcessor())));
         assertEquals(List.of(number), VideoPlayerModel.withoutTrailingSubtitles(List.of(number)));
+    }
+
+    @Test
+    void subtitlesFollowedOnlyByTheFrameNumberAlsoMoveToDisplayTime() {
+        FrameProcessor number = new FrameNumberer();
+
+        assertEquals(List.of(number), VideoPlayerModel.withoutTrailingSubtitles(
+                List.of(new SubtitleFrameProcessor(), number)));
     }
 }

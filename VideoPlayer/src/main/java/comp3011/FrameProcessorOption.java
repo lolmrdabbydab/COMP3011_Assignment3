@@ -12,7 +12,12 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-// Every command-line selectable effect: one entry drives its parsing, help line & processor creation
+/**
+ * Every command-line selectable effect: one entry drives its parsing, its help line and its processor creation.
+ *
+ * <p>Immutable enum, safe to share between threads. {@link #SUBTITLE} processors also need binding to the player's
+ * subtitles after creation, which {@link VideoPlayerModel} does.
+ */
 public enum FrameProcessorOption {
 
     // -= Options =-

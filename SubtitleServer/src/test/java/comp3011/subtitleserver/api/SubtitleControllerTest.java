@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011.subtitleserver.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,6 +34,7 @@ import comp3011.subtitleserver.cache.TranscriptFiles;
 import comp3011.subtitleserver.subtitles.SubtitleService;
 import comp3011.subtitleserver.transcription.TranscriptionService;
 import comp3011.subtitleserver.transcription.UpstreamRejectedException;
+import comp3011.subtitleserver.transcription.UpstreamRequestRefusedException;
 import comp3011.subtitleserver.transcription.UpstreamUnavailableException;
 import comp3011.subtitleserver.usage.UsageMeter;
 
@@ -130,6 +132,15 @@ class SubtitleControllerTest {
                 .andExpect(jsonPath("$.cached").value(true))
                 .andExpect(jsonPath("$.segments[0].text").value("Run! Run!"));
         mvc.perform(get("/api/v1/global/usage")).andExpect(content().string("{\"usage\":12.0}"));
+    }
+
+    @Test
+    void aRefusalThatIsNotAboutTheKeyIsUnprocessable() throws Exception {
+        stub.failWith(new UpstreamRequestRefusedException("OpenAI rejected the request (HTTP 400)", null));
+
+        mvc.perform(multipart("/api/v1/subtitles").file(wavPart(TestWav.silence(16_000))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value("OpenAI rejected the request (HTTP 400)"));
     }
 
     @Test

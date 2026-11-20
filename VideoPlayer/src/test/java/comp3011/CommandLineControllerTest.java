@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011;
 
 import static comp3011.FrameProcessorOption.BLACK_AND_WHITE;

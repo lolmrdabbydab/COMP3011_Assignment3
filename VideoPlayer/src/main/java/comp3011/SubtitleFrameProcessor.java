@@ -22,7 +22,8 @@ import comp3011.subtitles.SubtitleRenderer;
  * <p>It is an ordinary frame processor, applied in command-line order like the others, so effects after it change
  * the subtitles too ({@code -SbS} draws bleed-aged subtitles under crisp ones). Because frame workers run ahead of the
  * screen, switching subtitles off or on reaches this effect's output about 0.85 s later (measured); the model therefore
- * draws {@code -S} instances at the END of the stack at display time instead, where toggling is instant (decision G1).
+ * draws {@code -S} instances at the END of the stack at display time instead, where toggling is instant. Only the frame
+ * number after it still counts as the end, because the number sits clear of the subtitles ({@code -Sn} = {@code -nS}).
  *
  * <p>Thread-safety: shared by all frame workers. It keeps no per-frame state; the feed is read through a
  * {@code volatile} field and the renderer is thread-safe, so concurrent {@link #process} calls are independent.

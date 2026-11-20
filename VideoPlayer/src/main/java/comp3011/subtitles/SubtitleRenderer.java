@@ -29,8 +29,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * background, centred near the bottom of the frame. Text height scales with the frame (5.5% of its height); a cue too
  * wide for 90% of the frame is shrunk to fit rather than cut. Each cue is rasterised once per frame size and cached:
  * every later frame only blends the cached {@link CueImage} (measured ≈ 0.15 ms on a 1920×800 frame vs ≈ 11 ms to
- * rasterise). Thread-safe: the cache is a {@link ConcurrentHashMap} whose {@code computeIfAbsent} renders each key
- * once, and Java2D draws into a private image per call. One shared instance is used by every frame worker and the
+ * rasterise). Thread-safe: the cache is a {@link ConcurrentHashMap} whose {@code computeIfAbsent} renders a key once
+ * while it stays cached (clearing the full cache can cause a harmless identical redraw), and Java2D draws into a
+ * private image per call. One shared instance is used by every frame worker and the
  * on-screen overlay, so burned-in and overlaid subtitles look identical.
  */
 public final class SubtitleRenderer {

@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011.subtitleserver.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -97,6 +99,31 @@ class TranscriptCacheTest {
 
         assertThat(upstreamCalls).hasValue(1);
         assertThat(notCached).isEqualTo(1);
+    }
+
+    @Test
+    void callersArrivingAtTheSameInstantNeverBothGoUpstream() throws Exception {
+        TranscriptCache cache = cache("whisper-1");
+        int racers = 8;
+        int rounds = 500;
+        CyclicBarrier sameInstant = new CyclicBarrier(racers);
+        List<Future<?>> done = new ArrayList<>();
+        try (ExecutorService callers = Executors.newFixedThreadPool(racers)) {
+            for (int racer = 0; racer < racers; racer++) {
+                done.add(callers.submit(() -> {
+                    for (int round = 0; round < rounds; round++) {
+                        sameInstant.await(10, TimeUnit.SECONDS);
+                        cache.getOrTranscribe(TestWav.distinct(16, round), this::transcribe);
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> racer : done) {
+                racer.get();
+            }
+        }
+
+        assertThat(upstreamCalls).hasValue(rounds);
     }
 
     @Test

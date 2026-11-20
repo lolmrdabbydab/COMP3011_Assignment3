@@ -6,10 +6,10 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
@@ -20,6 +20,9 @@ import java.util.Queue;
 import java.util.Random;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.zip.CRC32;
@@ -50,7 +53,7 @@ class SharedEffectConcurrencyTest {
     private static final int FRAME_DURATION_US = 41_667;
     private static final int THREAD_COUNT = 8;
     private static final int PARALLEL_PASSES = 3;
-    private static final long JOIN_TIMEOUT_MS = 60_000;
+    private static final long FINISH_TIMEOUT_MS = 60_000;
 
     // -= Shared across threads =-
     // Same instance for both passes: a second instance would take a different static seed index
@@ -139,10 +142,11 @@ class SharedEffectConcurrencyTest {
         AtomicInteger nextOrderIndex = new AtomicInteger();
         CountDownLatch startSignal = new CountDownLatch(1);
         Queue<Throwable> failures = new ConcurrentLinkedQueue<>();
-        List<Thread> workers = new ArrayList<>();
+        ExecutorService workers =
+                Executors.newFixedThreadPool(THREAD_COUNT, new NamedThreadFactory(option + "-worker"));
 
         for (int workerIndex = 0; workerIndex < THREAD_COUNT; workerIndex++) {
-            workers.add(Thread.ofPlatform().name(option + "-worker-" + workerIndex).start(() -> {
+            workers.execute(() -> {
                 Frame workingFrame = newFrame(WIDTH, HEIGHT);
                 try {
                     startSignal.await();
@@ -154,15 +158,14 @@ class SharedEffectConcurrencyTest {
                 } catch (Throwable failure) {
                     failures.add(failure);
                 }
-            }));
+            });
         }
 
         startSignal.countDown();
-        for (Thread worker : workers) {
-            worker.join(JOIN_TIMEOUT_MS);
-            assertFalse(worker.isAlive(), worker.getName() + " did not finish within " + JOIN_TIMEOUT_MS + " ms");
-        }
-        // join() gives the happens-before that makes every worker's checksum writes visible here
+        workers.shutdown();
+        assertTrue(workers.awaitTermination(FINISH_TIMEOUT_MS, TimeUnit.MILLISECONDS),
+                option + " workers did not finish within " + FINISH_TIMEOUT_MS + " ms");
+        // awaitTermination gives the happens-before that makes every worker's checksum writes visible here
         assertEquals(List.of(), failures.stream().map(Throwable::toString).toList(),
                 option + " threw while shared by " + THREAD_COUNT + " threads (pass " + pass + ")");
         return checksums;

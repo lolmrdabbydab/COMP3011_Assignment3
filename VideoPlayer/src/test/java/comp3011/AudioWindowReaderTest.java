@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -27,7 +28,7 @@ import comp3011.subtitles.AudioWindowReader;
 
 /**
  * The read-ahead audio reader on a real encoded clip (40 s, AAC): windows tile the media with no gaps, cuts stay
- * within 2 s of the 12 s grid, and — the property the server cache relies on — a window's bytes are identical however
+ * within 2 s of the 12 s grid, and — what the server cache relies on — a window's bytes are identical however
  * the reader got there (read order, seeking back and forth, a fresh reader).
  */
 class AudioWindowReaderTest {

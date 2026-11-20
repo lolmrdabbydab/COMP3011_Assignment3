@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011.subtitles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,7 +24,8 @@ class LineBreakerTest {
 
     @Test
     void shortTextStaysOnOneLine() {
-        assertEquals(List.of("Run! Run! Jump! Jump! Rest! Rest!"), LineBreaker.lines("Run! Run! Jump! Jump! Rest! Rest!"));
+        String text = "Run! Run! Jump! Jump! Rest! Rest!";
+        assertEquals(List.of(text), LineBreaker.lines(text));
     }
 
     @Test
@@ -40,7 +42,8 @@ class LineBreakerTest {
 
     @Test
     void aPunctuationBreakThatWouldOverflowIsNotUsed() {
-        List<String> lines = LineBreaker.lines("I know we've had a rough day, but I'm sure we can put all that behind us.");
+        List<String> lines = LineBreaker.lines(
+                "I know we've had a rough day, but I'm sure we can put all that behind us.");
 
         assertEquals(2, lines.size());
         assertTrue(lines.stream().allMatch(line -> line.length() <= 42), lines.toString());
@@ -63,6 +66,16 @@ class LineBreakerTest {
 
         assertEquals(2, lines.size());
         assertEquals(text, String.join(" ", lines));
+    }
+
+    @Test
+    void textWrittenWithoutSpacesBreaksBetweenCharactersButNeverBeforePunctuation() {
+        String text = "今日はとてもいい天気ですね。".repeat(4);
+        List<String> lines = LineBreaker.lines(text);
+
+        assertEquals(2, lines.size());
+        assertEquals(text, lines.get(0) + lines.get(1));
+        assertTrue(lines.get(0).endsWith("。") && lines.get(0).length() <= 42, lines.toString());
     }
 
     @Test

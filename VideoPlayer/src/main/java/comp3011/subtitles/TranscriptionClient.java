@@ -22,7 +22,8 @@ public interface TranscriptionClient {
      * @param window the window to upload
      * @return the window's words in media time
      * @throws SubtitlesUnavailableException if the service can't answer now (retry later)
-     * @throws SubtitlesRejectedException    if the service refused the request (retrying soon won't help)
+     * @throws SubtitlesRejectedException    if the service's API key was refused (retrying soon won't help)
+     * @throws SubtitlesFailedException      if the service couldn't process this request for any other reason
      */
     WindowTranscript transcribe(AudioWindow window);
 }

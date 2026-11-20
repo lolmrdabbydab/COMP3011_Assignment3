@@ -21,9 +21,16 @@ import org.bytedeco.javacv.FFmpegFrameGrabber;
 import org.bytedeco.javacv.Frame;
 import org.bytedeco.javacv.FrameConverter;
 
-// Original cooperative design moved out of VideoPlayerModel; kept as the reference engine for performance comparison
-// Thread safety: confined to the caller's thread (JavaFX in the player), so it shares nothing & needs no locks
-// Chosen only via -Dvideoplayer.engine=single-threaded; isolated behind PlaybackEngine so the two designs never mix
+/**
+ * The original cooperative design, moved out of {@link VideoPlayerModel} and kept as the reference engine for the
+ * performance comparison.
+ *
+ * <p>Thread safety by confinement: every call is made on the caller's thread (JavaFX in the player), so it shares
+ * nothing and needs no locks. Chosen only with {@code -Dvideoplayer.engine=single-threaded} and isolated behind
+ * {@link PlaybackEngine}, so the two designs never mix.
+ *
+ * @param <T> the converted image type handed to the display
+ */
 public class SingleThreadedEngine<T> implements PlaybackEngine<T> {
     private final List<FrameProcessor> frameProcessors;
     private final Supplier<? extends FrameConverter<T>> converterFactory;
@@ -58,7 +65,7 @@ public class SingleThreadedEngine<T> implements PlaybackEngine<T> {
         audioAvailable = mediaInfo.hasAudio();
 
         if (startTimestampUs > 0) {
-            grabber.setTimestamp(startTimestampUs);
+            VideoSource.seek(grabber, startTimestampUs);
         }
         return mediaInfo;
     }
@@ -67,7 +74,7 @@ public class SingleThreadedEngine<T> implements PlaybackEngine<T> {
     public void seek(long timestampUs) throws Exception {
         decodedAudio.clear();
         endOfMedia = false;
-        grabber.setTimestamp(timestampUs);
+        VideoSource.seek(grabber, timestampUs);
     }
 
     @Override

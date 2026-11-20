@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011.subtitles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
@@ -115,6 +117,28 @@ class CueBuilderTest {
         }
 
         assertEquals("Here's the money shot.", String.join(" ", CueBuilder.build(words).getFirst().lines()));
+    }
+
+    @Test
+    void noLineEverExceedsFortyTwoCharactersWhenEveryWordFits() {
+        Random random = new Random(3011);
+        for (int trial = 0; trial < 500; trial++) {
+            List<TimedWord> words = new ArrayList<>();
+            for (int i = 0; i < 30; i++) {
+                words.add(word("x".repeat(1 + random.nextInt(14)), i * 0.2, i * 0.2 + 0.18));
+            }
+            for (SubtitleCue cue : CueBuilder.build(words)) {
+                assertTrue(cue.lines().stream().allMatch(line -> line.length() <= 42), cue.lines().toString());
+            }
+        }
+    }
+
+    @Test
+    void japaneseIsNotSpacedOutCharacterByCharacter() {
+        List<SubtitleCue> cues = CueBuilder.build(List.of(word("とても", 0.0, 0.4), word("いい", 0.4, 0.6),
+                word("天", 0.6, 0.8), word("気", 0.8, 1.0)));
+
+        assertEquals(List.of("とてもいい天気"), cues.getFirst().lines());
     }
 
     @Test

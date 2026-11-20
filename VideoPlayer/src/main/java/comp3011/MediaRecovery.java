@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Threads: public methods run on the user interface thread. One {@code media-watch} executor thread polls the file,
  * so a slow or dead drive never blocks the window, and posts the return back through the user interface executor. A
- * {@code volatile} watch number makes a cancelled or superseded watch's late result harmless.
+ * {@code volatile} watch number makes a cancelled or superseded watch's late result harmless, which is also why
+ * {@link #close()} interrupts the watcher without waiting for it: a dead drive must not hold up the player's exit.
  */
 public final class MediaRecovery implements AutoCloseable {
 

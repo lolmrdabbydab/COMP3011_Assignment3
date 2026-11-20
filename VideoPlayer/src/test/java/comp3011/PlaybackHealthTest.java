@@ -6,9 +6,12 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -99,9 +102,29 @@ class PlaybackHealthTest {
     }
 
     @Test
+    void onlyARefusedKeyBlamesTheKeyAndOnlyUnreadableMediaBlamesTheDrive() {
+        health.subtitleStatus(SubtitleStatus.FAILED);
+        assertFalse(messages.getLast().contains("key"), messages.getLast());
+
+        health.subtitleStatus(SubtitleStatus.AUDIO_UNREADABLE);
+        assertFalse(messages.getLast().contains("drive"), messages.getLast());
+
+        health.subtitleStatus(SubtitleStatus.REJECTED);
+        assertTrue(messages.getLast().contains("API key"), messages.getLast());
+    }
+
+    @Test
+    void theEndOfPlaybackIsNotHiddenBehindASubtitleIssue() {
+        health.subtitleStatus(SubtitleStatus.NO_AUDIO);
+        health.playbackEnded("Playback finished");
+
+        assertEquals("Playback finished", messages.getLast());
+    }
+
+    @Test
     void aPlaybackErrorOutranksEverythingUntilPlaybackRestarts() {
         health.subtitleStatus(SubtitleStatus.OFFLINE);
-        health.playbackError("Error: bad codec");
+        health.playbackEnded("Error: bad codec");
         health.mediaLost(true);
         assertEquals("Error: bad codec", messages.getLast());
 

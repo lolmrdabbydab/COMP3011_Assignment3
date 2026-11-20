@@ -37,14 +37,15 @@ import comp3011.NamedThreadFactory;
  *
  * <p><b>Policy.</b> While enabled, the scheduler wants the window under the playhead, then the next
  * {@code lookaheadWindows}; it starts the first wanted window that is neither done, in flight, nor waiting out a retry
- * delay, up to {@code maxRequestsInFlight} at once. A seek just moves the playhead, so the new position is fetched next;
+ * delay, up to {@code maxRequestsInFlight} at once. A seek just moves the playhead, so the new position comes next;
  * windows already transcribed are never fetched again (client-side cache). Failures wait with capped exponential
- * backoff plus jitter (unavailable) or a long fixed delay (rejected), then are retried automatically; one fresh
- * transcription (a cache hit proves nothing about the cloud service, unless it completes everything wanted), or
- * switching subtitles on, retries every waiting window at once, so recovery doesn't sit out old delays. An outage stays
- * reported until a success, so the message can't flicker during retries. Unreadable media is retried on one timer, not
- * once per displayed frame. While disabled,
- * no new audio is uploaded (privacy and cost). Status changes are reported to a listener on the scheduler thread.
+ * backoff plus jitter (unavailable) or a long fixed delay (key refused, or any other failure), then are retried
+ * automatically; one fresh transcription (a cache hit proves nothing about the cloud service, unless it completes
+ * everything wanted), or switching subtitles on, retries every waiting window at once, so recovery doesn't sit out old
+ * delays. An outage stays reported until a success, so the message can't flicker during retries. Unreadable media or
+ * sound is retried on one timer, not once per displayed frame. Every upload posts an outcome, whatever was thrown, so
+ * an upload slot can't be lost. While disabled, no new audio is uploaded (privacy and cost). Status changes are
+ * reported to a listener on the scheduler thread.
  *
  * <p><b>Shutdown.</b> {@link #close()} posts a final task that marks the scheduler closed and closes the decoder on its
  * own thread, stops accepting tasks, and interrupts in-flight uploads. Results that arrive afterwards can't be posted
@@ -99,10 +100,10 @@ public final class SubtitleScheduler implements AutoCloseable {
     private boolean enabled;
     private boolean closed;
     private int inFlight;
-    private boolean mediaUnavailable;
+    private SubtitleStatus mediaProblem; // MEDIA_UNAVAILABLE or AUDIO_UNREADABLE, null while readable
     private long mediaRetryAtNs;
     private boolean serviceFailing;
-    private boolean serviceRejected;
+    private SubtitleStatus serviceRefusal; // REJECTED or FAILED, null for an outage
     private SubtitleStatus status;
 
     // -= Constructors =-
@@ -192,10 +193,10 @@ public final class SubtitleScheduler implements AutoCloseable {
         }
         try {
             source = sourceOpener.call();
-            mediaUnavailable = false;
+            mediaProblem = null;
         } catch (Exception e) {
             log.log(System.Logger.Level.WARNING, "Subtitle audio unavailable, retrying: " + e.getMessage());
-            mediaUnavailable = true;
+            mediaProblem = problemBehind(e);
             updateStatus();
             schedule(this::openSource, MEDIA_RETRY_DELAY);
             return;
@@ -211,7 +212,7 @@ public final class SubtitleScheduler implements AutoCloseable {
         }
         long now = System.nanoTime();
         // Playhead reports arrive every frame: they must not each retry an unreadable file
-        boolean waitingForMedia = mediaUnavailable && now < mediaRetryAtNs;
+        boolean waitingForMedia = mediaProblem != null && now < mediaRetryAtNs;
         if (enabled && !waitingForMedia) {
             try {
                 wanted = wantedWindows();
@@ -225,10 +226,10 @@ public final class SubtitleScheduler implements AutoCloseable {
                         start(index, state == null ? 0 : state.failures());
                     }
                 }
-                mediaUnavailable = false;
+                mediaProblem = null;
             } catch (IOException e) {
                 log.log(System.Logger.Level.WARNING, "Subtitle audio unreadable, retrying: " + e.getMessage());
-                mediaUnavailable = true;
+                mediaProblem = problemBehind(e);
                 mediaRetryAtNs = System.nanoTime() + MEDIA_RETRY_DELAY.toNanos();
                 schedule(this::reconcile, MEDIA_RETRY_DELAY);
             }
@@ -268,9 +269,15 @@ public final class SubtitleScheduler implements AutoCloseable {
             WindowTranscript transcript = client.transcribe(window);
             post(() -> onTranscribed(transcript));
         } catch (SubtitlesUnavailableException e) {
-            post(() -> onFailed(window.index(), failuresSoFar + 1, e, false));
-        } catch (RuntimeException e) {
-            post(() -> onFailed(window.index(), failuresSoFar + 1, e, true));
+            post(() -> onFailed(window.index(), failuresSoFar + 1, e, null));
+        } catch (SubtitlesRejectedException e) {
+            post(() -> onFailed(window.index(), failuresSoFar + 1, e, SubtitleStatus.REJECTED));
+        } catch (SubtitlesFailedException e) {
+            post(() -> onFailed(window.index(), failuresSoFar + 1, e, SubtitleStatus.FAILED));
+        } catch (Throwable unexpected) {
+            // Errors too: without an outcome this upload's slot would never be freed
+            log.log(System.Logger.Level.ERROR, "Subtitle upload failed unexpectedly", unexpected);
+            post(() -> onFailed(window.index(), failuresSoFar + 1, unexpected, SubtitleStatus.FAILED));
         }
     }
 
@@ -284,19 +291,20 @@ public final class SubtitleScheduler implements AutoCloseable {
         // A cache hit still works while the internet is down, so on its own it isn't proof of recovery
         if (!transcript.cached() || wanted.stream().allMatch(this::isReady)) {
             serviceFailing = false;
-            serviceRejected = false;
+            serviceRefusal = null;
             retryWaitingWindowsNow();
         }
         reconcile();
     }
 
-    private void onFailed(int index, int failures, RuntimeException cause, boolean rejected) {
+    private void onFailed(int index, int failures, Throwable cause, SubtitleStatus refusal) {
         if (closed) {
             return;
         }
         inFlight--;
         serviceFailing = true;
-        serviceRejected = rejected;
+        serviceRefusal = refusal;
+        boolean rejected = refusal != null;
         Duration delay = rejected ? settings.rejectedRetryDelay() : backoff(failures);
         windows.put(index, new WindowState(Phase.FAILED, failures, System.nanoTime() + delay.toNanos(), rejected,
                 null));
@@ -345,8 +353,8 @@ public final class SubtitleScheduler implements AutoCloseable {
         if (!enabled) {
             return SubtitleStatus.OFF;
         }
-        if (mediaUnavailable) {
-            return SubtitleStatus.MEDIA_UNAVAILABLE;
+        if (mediaProblem != null) {
+            return mediaProblem;
         }
         if (source == null) {
             return SubtitleStatus.LOADING;
@@ -358,10 +366,16 @@ public final class SubtitleScheduler implements AutoCloseable {
         if (!serviceFailing || (!wanted.isEmpty() && wanted.stream().allMatch(this::isReady))) {
             return currentReady ? SubtitleStatus.READY : SubtitleStatus.LOADING;
         }
-        if (serviceRejected) {
-            return SubtitleStatus.REJECTED;
+        if (serviceRefusal != null) {
+            return serviceRefusal;
         }
         return currentReady ? SubtitleStatus.RETRYING : SubtitleStatus.OFFLINE;
+    }
+
+    private static SubtitleStatus problemBehind(Exception failure) {
+        return failure instanceof AudioUnreadableException
+                ? SubtitleStatus.AUDIO_UNREADABLE
+                : SubtitleStatus.MEDIA_UNAVAILABLE;
     }
 
     private boolean isReady(int index) {

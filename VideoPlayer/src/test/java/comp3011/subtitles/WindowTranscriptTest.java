@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011.subtitles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,10 +38,12 @@ class WindowTranscriptTest {
     @Test
     void blankWordsAreDropped() {
         AudioWindow window = new AudioWindow(0, 0, 12_000_000, 0, new byte[0]);
-        SubtitleResponse response = new SubtitleResponse(12.0, false, List.of(new SubtitleResponse.Segment(0, 3, "Hi.")),
+        SubtitleResponse response = new SubtitleResponse(12.0, false,
+                List.of(new SubtitleResponse.Segment(0, 3, "Hi.")),
                 List.of(new SubtitleResponse.Word(" ", 0.5, 0.9), new SubtitleResponse.Word("Hi", 1.0, 1.4)));
 
-        assertEquals(List.of(new TimedWord("Hi.", 1_000_000, 1_400_000)), WindowTranscript.from(window, response).words());
+        assertEquals(List.of(new TimedWord("Hi.", 1_000_000, 1_400_000)),
+                WindowTranscript.from(window, response).words());
     }
 
     @Test

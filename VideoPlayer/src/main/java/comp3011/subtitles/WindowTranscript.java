@@ -17,7 +17,7 @@ import java.util.List;
  *
  * @param index  window index
  * @param words  display words in media time, in order
- * @param cached whether the server answered from its cache
+ * @param cached whether it took no new transcription (a server cache hit, or no sound to transcribe)
  */
 public record WindowTranscript(int index, List<TimedWord> words, boolean cached) {
 

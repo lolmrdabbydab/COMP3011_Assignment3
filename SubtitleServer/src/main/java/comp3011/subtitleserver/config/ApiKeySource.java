@@ -21,16 +21,20 @@ import org.springframework.stereotype.Component;
 /**
  * Finds the OpenAI API key once at start-up and keeps it out of code, config files and logs.
  *
- * <p>Order: the file named by {@code --openai.key-file=<path>} (the viva's {@code key.txt}, read in place off the
- * USB drive), otherwise the {@code OPENAI_API_KEY} environment variable (TITAN). A missing key stops the server at
- * start-up with instructions, rather than failing later on the first transcription. Only the key's source is ever
- * logged or printed. Immutable after construction, so safe to share across request threads.
+ * <p>Order: the file named by {@code --openai.key-file=<path>} (the viva's {@code key.txt}, read in place off the USB
+ * drive), otherwise the {@code OPENAI_API_KEY} environment variable (TITAN). A missing key stops the server at
+ * start-up with instructions, rather than failing later on the first transcription, as does a malformed one (a second
+ * line, a space, a stray character), because the HTTP client would quote such a key in its error. A byte order mark
+ * from Windows editors is accepted. Only the key's source is ever logged or printed. Immutable after construction, so
+ * safe to share across request threads.
  */
 @Component
 public class ApiKeySource {
 
     // -= Variables =-
     static final String ENVIRONMENT_VARIABLE = "OPENAI_API_KEY";
+    private static final String BYTE_ORDER_MARK = "\uFEFF";
+    private static final char DELETE_CHARACTER = 0x7F;
     private static final Logger log = LoggerFactory.getLogger(ApiKeySource.class);
 
     private final String apiKey;
@@ -58,11 +62,11 @@ public class ApiKeySource {
      */
     public ApiKeySource(Path keyFile, String environmentKey) {
         if (keyFile != null) {
-            this.apiKey = readKeyFile(keyFile);
             this.source = "key file " + keyFile.getFileName();
+            this.apiKey = requireWellFormed(readKeyFile(keyFile), source);
         } else if (environmentKey != null && !environmentKey.isBlank()) {
-            this.apiKey = environmentKey.strip();
             this.source = "environment variable " + ENVIRONMENT_VARIABLE;
+            this.apiKey = requireWellFormed(environmentKey.strip(), source);
         } else {
             throw new IllegalStateException("No OpenAI API key: start with --openai.key-file=<path to key.txt> "
                     + "or set the " + ENVIRONMENT_VARIABLE + " environment variable");
@@ -95,10 +99,27 @@ public class ApiKeySource {
         return "ApiKeySource[" + source + "]";
     }
 
+    // Windows editors may save UTF-16 or UTF-8 w/ a byte order mark
+    private static String decode(byte[] bytes) {
+        boolean utf16 = bytes.length >= 2 && ((bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xFE)
+                || (bytes[0] == (byte) 0xFE && bytes[1] == (byte) 0xFF));
+        String text = new String(bytes, utf16 ? StandardCharsets.UTF_16 : StandardCharsets.UTF_8);
+        return text.startsWith(BYTE_ORDER_MARK) ? text.substring(1) : text;
+    }
+
+    // Never quotes the value: whatever is wrong with it, it may still be a real key
+    private static String requireWellFormed(String key, String source) {
+        if (!key.chars().allMatch(character -> character > ' ' && character < DELETE_CHARACTER)) {
+            throw new IllegalStateException("The OpenAI API key from the " + source
+                    + " must be one line with no spaces or special characters (not shown, as it is secret)");
+        }
+        return key;
+    }
+
     // An explicitly named file that is missing or empty fails loudly instead of silently using another key
     private static String readKeyFile(Path keyFile) {
         try {
-            String key = Files.readString(keyFile, StandardCharsets.UTF_8).strip();
+            String key = decode(Files.readAllBytes(keyFile)).strip();
             if (key.isEmpty()) {
                 throw new IllegalStateException("OpenAI key file is empty: " + keyFile);
             }

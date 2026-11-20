@@ -15,7 +15,7 @@ import java.util.List;
  *
  * <p>Times are seconds from the start of the uploaded audio, never media time, so a transcript depends only on the
  * audio bytes (the player adds the window's media offset). Immutable (lists copied), so it can be shared between
- * threads and, later, stored in a cache.
+ * threads and stored in the cache.
  *
  * @param durationSeconds length of the audio as measured by the service
  * @param billedSeconds   seconds the service counted as usage for this call

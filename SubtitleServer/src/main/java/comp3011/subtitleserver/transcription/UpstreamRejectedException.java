@@ -11,7 +11,8 @@ package comp3011.subtitleserver.transcription;
 /**
  * The transcription provider refused the request (bad key, unsupported audio, malformed request).
  *
- * <p>Retrying the same request won't help, so it is never retried and maps to HTTP 502. See
+ * <p>Retrying the same request won't help, so it is never retried. A refused key maps to HTTP 502, any other refusal
+ * ({@link UpstreamRequestRefusedException}) to 422. See
  * {@link UpstreamUnavailableException} for the retryable case.
  */
 public class UpstreamRejectedException extends RuntimeException {

@@ -26,6 +26,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import comp3011.subtitleserver.subtitles.InvalidAudioException;
 import comp3011.subtitleserver.transcription.UpstreamRejectedException;
+import comp3011.subtitleserver.transcription.UpstreamRequestRefusedException;
 import comp3011.subtitleserver.transcription.UpstreamUnavailableException;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,8 +35,9 @@ import jakarta.servlet.http.HttpServletRequest;
  * Maps every failure to one HTTP status and an {@link ErrorResponse} body.
  *
  * <p>Contract the player relies on: 503 + {@code Retry-After} means "temporarily unavailable, retry later"; 502 means
- * the provider refused the request; 4xx means the player sent something wrong. These are never merged, so a client
- * can't mistake an outage for a bad request or the reverse. Messages are client-safe (no keys, no raw provider bodies).
+ * the provider refused the API key; 422 means it refused this audio; other 4xx mean the player sent something wrong.
+ * These are never merged, so a client can't mistake an outage for a bad request or blame the key for either. Messages
+ * are client-safe (no keys, no raw provider bodies).
  */
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -62,7 +64,7 @@ public class ApiExceptionHandler {
     }
 
     /**
-     * Provider refused the request: not retryable.
+     * Provider refused the API key: not retryable.
      *
      * @param e       the failure
      * @param request the current request
@@ -72,6 +74,20 @@ public class ApiExceptionHandler {
     public ResponseEntity<ErrorResponse> upstreamRejected(UpstreamRejectedException e, HttpServletRequest request) {
         log.error("Transcription rejected: {}", e.getMessage());
         return error(HttpStatus.BAD_GATEWAY, e.getMessage(), request);
+    }
+
+    /**
+     * Provider refused this request but not the key: not retryable, and not a key problem.
+     *
+     * @param e       the failure
+     * @param request the current request
+     * @return 422
+     */
+    @ExceptionHandler(UpstreamRequestRefusedException.class)
+    public ResponseEntity<ErrorResponse> requestRefused(UpstreamRequestRefusedException e,
+            HttpServletRequest request) {
+        log.error("Transcription request refused: {}", e.getMessage());
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage(), request);
     }
 
     /**

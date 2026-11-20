@@ -6,15 +6,18 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -96,6 +99,26 @@ class FrameParallelEngineLifecycleTest {
             assertEquals(FailingFrameProcessorStub.MESSAGE, failure.getMessage());
         }
         assertEquals(List.of(), liveEngineThreads());
+    }
+
+    // A converter that can't even be created must be reported too, not leave the picture frozen
+    @Test
+    void converterFailureReachesThePoller() throws Exception {
+        try (FrameParallelEngine<Long> engine = new FrameParallelEngine<>(List.of(), () -> {
+            throw new IllegalStateException("no converter");
+        }, WORKERS)) {
+            engine.open(clip, 0);
+
+            assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+                Exception failure = assertThrows(Exception.class, () -> {
+                    while (true) {
+                        engine.pollFrame();
+                        Thread.sleep(10);
+                    }
+                });
+                assertEquals("no converter", failure.getMessage());
+            });
+        }
     }
 
     // -= Shutdown =-

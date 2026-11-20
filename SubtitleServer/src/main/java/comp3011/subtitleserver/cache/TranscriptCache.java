@@ -30,7 +30,8 @@ import comp3011.subtitleserver.transcription.Transcript;
  *
  * <p><b>Invariant:</b> for one key there is at most one upstream call in progress, and a stored transcript is never
  * changed. <b>Key:</b> SHA-256 of the model, the prompt and the uploaded audio bytes, so a renamed file or another
- * client hits, and a different model or prompt misses.
+ * client hits, and a different model or prompt misses. On a miss the owner asks the {@link ExcerptIndex}, so a trimmed
+ * or re-encoded excerpt of audio already paid for hits as well.
  *
  * <p><b>Coordination (single flight):</b> {@code putIfAbsent} atomically admits one owner per key; everyone else waits
  * on the owner's {@link CompletableFuture}. The owner reads the disk or calls upstream with no lock held. A failure is
@@ -57,6 +58,7 @@ public class TranscriptCache {
     private final ConcurrentHashMap<String, CompletableFuture<Transcript>> entries = new ConcurrentHashMap<>();
     private final TranscriptFiles files;
     private final byte[] keyScope;
+    private final ExcerptIndex excerpts;
 
     // -= Constructors =-
     /**
@@ -70,6 +72,7 @@ public class TranscriptCache {
             @Value("${openai.prompt}") String prompt) {
         this.files = files;
         this.keyScope = (KEY_VERSION + '\0' + model + '\0' + prompt + '\0').getBytes(StandardCharsets.UTF_8);
+        this.excerpts = new ExcerptIndex(files, Long.parseUnsignedLong(keyFor(new byte[0]).substring(0, 16), 16));
     }
 
     // -= Functions =-
@@ -89,14 +92,19 @@ public class TranscriptCache {
         }
         try {
             Optional<Transcript> stored = files.read(key);
-            Transcript transcript = stored.orElseGet(upstream);
+            Optional<AudioFingerprint> outline = stored.isPresent() ? Optional.empty() : AudioFingerprint.of(audio);
+            Optional<Transcript> known = stored.or(() -> outline.flatMap(excerpts::find));
+            Transcript transcript = known.orElseGet(upstream);
             if (stored.isEmpty()) {
                 files.write(key, transcript);
             } else {
                 log.info("Transcript served from the disk cache");
             }
+            if (known.isEmpty()) {
+                outline.ifPresent(heard -> excerpts.add(key, heard, transcript));
+            }
             mine.complete(transcript);
-            return new Lookup(transcript, stored.isPresent());
+            return new Lookup(transcript, known.isPresent());
         } catch (RuntimeException | Error failure) {
             entries.remove(key, mine);
             mine.completeExceptionally(failure);

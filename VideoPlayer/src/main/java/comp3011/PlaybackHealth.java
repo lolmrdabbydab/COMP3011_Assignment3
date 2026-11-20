@@ -16,10 +16,11 @@ import comp3011.subtitles.SubtitleStatus;
 /**
  * The one place that knows what is wrong right now and decides the single status message the user sees.
  *
- * <p>The media reader, the subtitle pipeline and playback errors report here. Priority: playback error, media loss,
- * subtitle audio unreadable, service refused, service offline, retrying, no audio. A message clears itself when its
- * cause does; a recovery shows a short notice before the normal status returns. The subtitle button's warning follows
- * the subtitle issues. Thread-safety by confinement: every method is called on the JavaFX thread only.
+ * <p>The media reader, the subtitle pipeline and playback itself report here. Priority: playback ended, media loss,
+ * media unreadable, sound undecodable, key refused, request failed, service offline, retrying, no audio. A message
+ * clears itself when its cause does; a recovery shows a short notice before the normal status returns. The subtitle
+ * button's warning follows the subtitle issues. Thread-safety by confinement: every method is called on the JavaFX
+ * thread only.
  */
 public final class PlaybackHealth {
 
@@ -27,7 +28,9 @@ public final class PlaybackHealth {
     private enum Issue {
         MEDIA_LOST("Media unavailable: waiting for the drive, playback will resume by itself"),
         SUBTITLE_MEDIA_UNREADABLE("Media unreadable: check the drive"),
+        SUBTITLE_AUDIO_UNREADABLE("Subtitles unavailable: this video's sound could not be read"),
         SUBTITLES_REJECTED("Subtitles unavailable: request refused, check the server's API key"),
+        SUBTITLES_FAILED("Subtitles unavailable: the subtitle service could not process the sound, retrying"),
         SUBTITLES_OFFLINE("Subtitles offline: retrying"),
         SUBTITLES_RETRYING("Subtitle service not responding: retrying"),
         NO_AUDIO("No subtitles: this video has no audio");
@@ -49,7 +52,7 @@ public final class PlaybackHealth {
     private final EnumSet<Issue> active = EnumSet.noneOf(Issue.class);
 
     private String normalStatus = "";
-    private String playbackError;
+    private String endedMessage;
     private String notice;
     private long noticeNumber;
     private Issue subtitleIssue;
@@ -75,23 +78,23 @@ public final class PlaybackHealth {
 
     // -= Functions =-
     /**
-     * Sets the status shown while nothing is wrong; also ends any playback error.
+     * Sets the status shown while nothing is wrong; also clears the end-of-playback message.
      *
-     * @param status e.g. the file name or "Playback finished"
+     * @param status e.g. the file name
      */
     public void normalStatus(String status) {
         normalStatus = status;
-        playbackError = null;
+        endedMessage = null;
         publish();
     }
 
     /**
-     * Reports an unrecoverable playback error, which outranks everything.
+     * Reports playback ending, normally or on an error; outranks everything until playback starts again.
      *
-     * @param message what to show
+     * @param message e.g. "Playback finished" or the error
      */
-    public void playbackError(String message) {
-        playbackError = message;
+    public void playbackEnded(String message) {
+        endedMessage = message;
         publish();
     }
 
@@ -130,7 +133,8 @@ public final class PlaybackHealth {
             active.add(next);
             noticeWhenReady = switch (next) {
                 case SUBTITLE_MEDIA_UNREADABLE -> MEDIA_RESTORED;
-                case SUBTITLES_REJECTED, SUBTITLES_OFFLINE, SUBTITLES_RETRYING -> SUBTITLES_RESTORED;
+                case SUBTITLE_AUDIO_UNREADABLE, SUBTITLES_REJECTED, SUBTITLES_FAILED, SUBTITLES_OFFLINE,
+                        SUBTITLES_RETRYING -> SUBTITLES_RESTORED;
                 case MEDIA_LOST, NO_AUDIO -> null;
             };
         } else if (status == SubtitleStatus.OFF) {
@@ -145,7 +149,9 @@ public final class PlaybackHealth {
     private static Issue issueFor(SubtitleStatus status) {
         return switch (status) {
             case MEDIA_UNAVAILABLE -> Issue.SUBTITLE_MEDIA_UNREADABLE;
+            case AUDIO_UNREADABLE -> Issue.SUBTITLE_AUDIO_UNREADABLE;
             case REJECTED -> Issue.SUBTITLES_REJECTED;
+            case FAILED -> Issue.SUBTITLES_FAILED;
             case OFFLINE -> Issue.SUBTITLES_OFFLINE;
             case RETRYING -> Issue.SUBTITLES_RETRYING;
             case NO_AUDIO -> Issue.NO_AUDIO;
@@ -167,8 +173,8 @@ public final class PlaybackHealth {
 
     private void publish() {
         String message;
-        if (playbackError != null) {
-            message = playbackError;
+        if (endedMessage != null) {
+            message = endedMessage;
         } else if (!active.isEmpty()) {
             message = active.iterator().next().message;
         } else {

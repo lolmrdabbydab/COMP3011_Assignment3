@@ -6,6 +6,7 @@
  *
  * Copyright 2026 Thai Le
  */
+// Written by Claude to speed up the testing process
 package comp3011.subtitleserver.transcription;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -158,7 +159,7 @@ class OpenAiTranscriptionClientTest {
                         .contentType(MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> client.transcribe(TestWav.silence(16_000)))
-                .isInstanceOf(UpstreamRejectedException.class)
+                .isExactlyInstanceOf(UpstreamRejectedException.class)
                 .hasMessage("OpenAI rejected the API key (HTTP 401)")
                 .hasNoCause();
         server.verify();
@@ -172,7 +173,7 @@ class OpenAiTranscriptionClientTest {
                         .contentType(MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> client.transcribe(TestWav.silence(16_000)))
-                .isInstanceOf(UpstreamRejectedException.class)
+                .isInstanceOf(UpstreamRequestRefusedException.class)
                 .hasMessageContaining("Invalid file format.");
         server.verify();
     }
@@ -191,7 +192,8 @@ class OpenAiTranscriptionClientTest {
             }
             return withSuccess(fixture, MediaType.APPLICATION_JSON).createResponse(request);
         });
-        CompletableFuture<Transcript> first = CompletableFuture.supplyAsync(() -> client.transcribe(TestWav.silence(16)));
+        CompletableFuture<Transcript> first =
+                CompletableFuture.supplyAsync(() -> client.transcribe(TestWav.silence(16)));
         assertThat(firstCallInside.await(5, TimeUnit.SECONDS)).isTrue();
 
         assertThatThrownBy(() -> client.transcribe(TestWav.silence(16)))
@@ -201,6 +203,17 @@ class OpenAiTranscriptionClientTest {
         releaseFirstCall.countDown();
         assertThat(first.get(5, TimeUnit.SECONDS).billedSeconds()).isEqualTo(23.0);
         server.verify();
+    }
+
+    @Test
+    void aFailureToBuildTheRequestNeverPassesOnTheHeaderItQuotes() {
+        server.expect(once(), requestTo(URL)).andRespond(request -> {
+            throw new IllegalArgumentException("invalid header value: \"Bearer " + FAKE_KEY + "\"");
+        });
+
+        assertThatThrownBy(() -> client.transcribe(TestWav.silence(16_000)))
+                .hasMessageNotContaining(FAKE_KEY)
+                .hasNoCause();
     }
 
     @Test

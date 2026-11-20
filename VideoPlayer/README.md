@@ -1,6 +1,8 @@
-# COMP3011 Assignment 2 - Java Local Project
+# COMP3011 Video Player - playback engine design
 
-For more information on this code and how to get started, see https://learn.adelaide.edu.au/courses/30747/assignments/94505
+This player began as COMP3011 Assignment 2 and gained subtitles in Assignment 3. This file explains the playback
+engine. Subtitles, recovery from failures and the web service are explained in the repository's top-level `README.md`,
+which the submission also carries inside `SubtitleServer.zip`.
 
 ## Design correctness
 
@@ -12,11 +14,12 @@ original design isolated behind the same interface, and the two engines share no
 
 ## Threads
 
-The JavaFX application thread runs the model. It never blocks, because each animation pulse only writes due audio, shows
-the due frame and polls the engine for the next one. One `frame-decoder` thread per open owns the FFmpeg grabber and
-decodes in order. The `frame-worker` threads each run one whole frame through every effect and convert it to a JavaFX
-image, and run at minimum priority so the JavaFX threads always win a fully loaded processor. `close` interrupts every
-engine thread and joins each for up to 2 s, and the decoder closes the grabber itself.
+The JavaFX application thread runs the model. During playback it never blocks, because each animation pulse only writes
+due audio, shows the due frame and polls the engine for the next one. Only opening and closing media make it wait. Each open creates two executors. A single-thread `frame-decoder`
+executor owns the FFmpeg grabber and decodes in order. A fixed `frame-worker` pool runs whole frames through every
+effect and converts them to JavaFX images, at minimum priority so that systems which honour thread priorities, such as
+Windows, favour the JavaFX threads on a fully loaded processor. `close` calls `shutdownNow` on both, which interrupts their threads, and awaits each for up to 2 s. The
+decoder closes the grabber itself.
 
 ## Shared state and its guards
 
@@ -37,8 +40,10 @@ engine thread and joins each for up to 2 s, and the decoder closes the grabber i
 **Effects are shared, not copied.** Six effect classes take their random seed from the order in which they were
 created, so each effect is built once, in command-line order, and every worker uses the same instances. That is safe
 because `initialise` runs on the decoder before the first frame is handed to any worker (the work queue publishes it)
-and never while workers run (`close` joins them first). Inside `process` each effect writes only to:
-- local variables (8 of the 11 effects)
+and a later open initialises them again only after `close` has awaited the old workers. Inside `process` each effect
+writes only to the frame it was given and to:
+- local variables (8 of the 12 effects)
+- the renderer's `ConcurrentHashMap` of immutable cue images (`SubtitleFrameProcessor`)
 - a per-thread scratch buffer (`FrameJitterer` and `FrameBleeder`, via `ThreadLocal`)
 - per-call block scales plus an immutable cache published through a `volatile` field (`FrameMottler`)
 
@@ -56,8 +61,12 @@ reorder buffer (returning every ready buffer), and only then posts the request t
 an old generation and old audio packets are dropped. The order matters, because posting first could let a
 new-generation frame arrive before the reset and be discarded as stale, leaving the screen waiting forever for frame 0.
 
+**Seeking to the start.** Files may start below or above zero, and JavaCV's seek throws frames away when none lies at
+or before its target. Both engines therefore seek through `VideoSource.seek`, which reopens the decoder for a target
+inside the first frame.
+
 **No deadlock.** The decoder waits only for a free buffer (or a seek, once the media has ended), workers wait only
-for work, the JavaFX thread never waits, and no thread waits while holding a lock. The frame the JavaFX thread wants
+for work, the JavaFX thread never waits for a frame, and no thread waits while holding a lock. The frame the JavaFX thread wants
 next received its buffer before any later frame did, so it is always either queued or in a worker. Both of those
 progress without waiting on anyone, so it always arrives. `close` interrupts every wait.
 
@@ -66,4 +75,6 @@ ahead never shifts when frames are due or delays the sound. Audio is decoded ahe
 dropped only as it falls due, so unmuting resumes instantly at the right position.
 
 **Failures are loud.** The first exception on any engine thread is stored and rethrown by the next `pollFrame`, so the
-model's normal error path shows it (`Error: …`) and stops playback. No thread dies silently.
+model's error path shows it (`Error: …`) and stops playback, or waits and resumes if the cause was the media going
+away. A removed drive looks like end of file to FFmpeg, so `MediaRecovery` checks every end before playback is declared
+finished. No thread dies silently.

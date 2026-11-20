@@ -35,8 +35,9 @@ import comp3011.subtitleserver.config.OpenAiProperties;
  * {@code =segment}, plus a constant style prompt. Concurrency: a fair {@link Semaphore} caps simultaneous upstream
  * calls (excess requests wait up to {@code openai.permit-wait}, then get a retryable failure), and the slot is held
  * across retries so retries can't exceed the cap. Failures are classified once, here: network errors, timeouts, 429
- * and 5xx are {@link UpstreamUnavailableException} (retried by {@link RetryPolicy}); other 4xx are
- * {@link UpstreamRejectedException}. The API key goes only into the {@code Authorization} header and is never logged.
+ * and 5xx are {@link UpstreamUnavailableException} (retried by {@link RetryPolicy}); 401 and 403 are
+ * {@link UpstreamRejectedException}; other 4xx are {@link UpstreamRequestRefusedException}. The API key goes only into
+ * the {@code Authorization} header and is never logged.
  */
 @Component
 public class OpenAiTranscriptionClient implements TranscriptionService {
@@ -116,6 +117,10 @@ public class OpenAiTranscriptionClient implements TranscriptionService {
             throw classify(httpError);
         } catch (ResourceAccessException networkError) {
             throw new UpstreamUnavailableException("Cannot reach OpenAI: " + networkError.getMessage(), networkError);
+        } catch (IllegalArgumentException unbuildable) {
+            // Its message can quote the Authorization header, so neither message nor cause is passed on
+            throw new IllegalStateException(
+                    "Could not build the request to OpenAI (details withheld, may hold the key)");
         } catch (RestClientException responseError) {
             // Network lost while the response body was arriving: retryable, unlike an unreadable response
             if (responseError.getMostSpecificCause() instanceof IOException) {
@@ -152,7 +157,7 @@ public class OpenAiTranscriptionClient implements TranscriptionService {
         if (status == 401 || status == 403) {
             return new UpstreamRejectedException("OpenAI rejected the API key (HTTP " + status + ")", null);
         }
-        return new UpstreamRejectedException(
+        return new UpstreamRequestRefusedException(
                 "OpenAI rejected the request (HTTP " + status + "): " + upstreamMessage(httpError), httpError);
     }
 

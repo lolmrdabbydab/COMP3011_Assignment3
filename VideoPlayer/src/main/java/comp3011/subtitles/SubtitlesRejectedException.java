@@ -9,7 +9,7 @@
 package comp3011.subtitles;
 
 /**
- * The subtitle service refused the request (e.g. its API key was rejected): retrying soon won't help.
+ * The subtitle service's API key was refused: retrying soon won't help.
  */
 public class SubtitlesRejectedException extends RuntimeException {
 

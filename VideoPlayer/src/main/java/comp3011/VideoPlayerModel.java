@@ -18,6 +18,8 @@ import java.util.Queue;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
+import javax.sound.sampled.LineUnavailableException;
+
 import org.bytedeco.javacv.JavaFXFrameConverter;
 
 import javafx.animation.AnimationTimer;
@@ -47,8 +49,8 @@ import comp3011.subtitles.SubtitleStatus;
  * Subtitles (Assignment 3): owns a {@link SubtitlePlayback} (the on/off switch and the background fetching), reports
  * every displayed frame's media time to it, and decides where subtitles are drawn. {@code -S} instances in the middle
  * of the effect stack are drawn by the frame workers, so later effects apply to them; {@code -S} at the end of the
- * stack, or subtitles switched on without {@code -S}, are drawn at display time over the video, so toggling is
- * instant. All of this runs on the JavaFX thread.
+ * stack (only other {@code -S} or the frame number after it, which can't overlap it), or subtitles switched on without
+ * {@code -S}, are drawn at display time over the video, so toggling is instant. All of this runs on the JavaFX thread.
  * </p>
  *
  * <p>
@@ -116,6 +118,7 @@ public class VideoPlayerModel {
     private long playbackStartNs;
     private long pauseStartedNs;
     private long relativeSeekBaseUs = NO_SEEK_REQUEST;
+    private boolean soundUnavailable; // True when this media's sound has no output to play on
     private boolean resumingAfterMediaLoss; // True only while reopening media that came back
     private long lastShownMediaUs; // Media time of the frame on screen, for the overlay & subtitle fetching
 
@@ -168,11 +171,16 @@ public class VideoPlayerModel {
         delay.play();
     }
 
-    // Trailing -S would only be drawn last anyway; drawing it at display time gives the same picture w/ instant toggling
+    // Only -S & the corner frame number after it means the same picture at display time, w/ instant toggling
     static List<FrameProcessor> withoutTrailingSubtitles(List<FrameProcessor> frameProcessors) {
         List<FrameProcessor> workerProcessors = new ArrayList<>(frameProcessors);
-        while (!workerProcessors.isEmpty() && workerProcessors.getLast() instanceof SubtitleFrameProcessor) {
-            workerProcessors.removeLast();
+        for (int at = workerProcessors.size() - 1; at >= 0; at--) {
+            FrameProcessor processor = workerProcessors.get(at);
+            if (processor instanceof SubtitleFrameProcessor) {
+                workerProcessors.remove(at);
+            } else if (!(processor instanceof FrameNumberer)) {
+                break;
+            }
         }
         return List.copyOf(workerProcessors);
     }
@@ -347,6 +355,9 @@ public class VideoPlayerModel {
             openPlaybackResources(startTimestampUs);
             mediaRecovery.opened(videoFile);
             health.mediaLost(false);
+            if (soundUnavailable) {
+                notifyStatusChanged(videoFile.getName() + " (sound unavailable)");
+            }
             subtitles.open(videoFile);
             subtitles.playheadAt(startTimestampUs);
             resetPlaybackClock(currentTimestampUs);
@@ -373,8 +384,18 @@ public class VideoPlayerModel {
 
         audioAvailable = media.hasAudio();
         audioPlayer = new AudioPlayer();
+        soundUnavailable = false;
         if (audioAvailable) {
-            audioPlayer.open(media.sampleRate(), media.audioChannels());
+            try {
+                audioPlayer.open(media.sampleRate(), media.audioChannels());
+            } catch (LineUnavailableException | IllegalArgumentException noOutput) {
+                // No speakers for this format must cost the sound only, never the picture or the subtitles
+                System.err.println("Playing without sound: " + noOutput.getMessage());
+                audioPlayer.close();
+                audioPlayer = null;
+                audioAvailable = false;
+                soundUnavailable = true;
+            }
         }
     }
 
@@ -572,7 +593,7 @@ public class VideoPlayerModel {
         pauseRequested = true;
         currentTimestampUs = endTimestampUs;
         relativeSeekBaseUs = endTimestampUs;
-        notifyStatusChanged("Playback finished");
+        health.playbackEnded("Playback finished");
         notifyPlaybackStateChanged();
     }
 
@@ -586,7 +607,7 @@ public class VideoPlayerModel {
         e.printStackTrace();
         closePlaybackResources();
         pauseRequested = false;
-        health.playbackError("Error: " + e.getMessage());
+        health.playbackEnded("Error: " + e.getMessage());
         notifyPlaybackStateChanged();
     }
 
@@ -594,7 +615,10 @@ public class VideoPlayerModel {
     private void waitForMedia() {
         closePlaybackResources();
         relativeSeekBaseUs = currentTimestampUs;
-        health.mediaLost(true);
+        // An early end of a readable file (some containers overstate their length) is re-checked without an alarm
+        if (resumingAfterMediaLoss || !mediaRecovery.isIntact(videoFile)) {
+            health.mediaLost(true);
+        }
         mediaRecovery.awaitReturn(videoFile, currentTimestampUs, this::resumeAfterMediaLoss);
         notifyPlaybackStateChanged();
     }

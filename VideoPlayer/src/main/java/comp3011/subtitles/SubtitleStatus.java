@@ -22,10 +22,14 @@ public enum SubtitleStatus {
     RETRYING,
     /** The subtitle service is failing and the current position has no subtitles; retrying automatically. */
     OFFLINE,
-    /** The subtitle service refused the requests (e.g. bad API key); retrying slowly. */
+    /** The subtitle service's API key was refused; retrying slowly. */
     REJECTED,
+    /** The subtitle service couldn't process the requests for some other reason; retrying slowly. */
+    FAILED,
     /** The media file can't be read (e.g. the drive was removed); retrying automatically. */
     MEDIA_UNAVAILABLE,
+    /** The media file is readable but its sound can't be decoded; retrying automatically. */
+    AUDIO_UNREADABLE,
     /** The media has no audio track, so there is nothing to subtitle. */
     NO_AUDIO
 }
