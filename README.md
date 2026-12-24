@@ -1,8 +1,7 @@
-# COMP3011 Assignment 3 - Java Application and Demo
+# AheadSubs | Real-Time AI Subtitles
 
-A video player that shows speech-to-text subtitles, and the local web service that produces them.
-
-*This README was written with Claude.*
+A video player that shows speech-to-text subtitles generated ahead of playback with OpenAI Whisper, and the local web
+service that produces them.
 
 ```
 VideoPlayer (JavaFX)                                   SubtitleServer (Spring Boot, 127.0.0.1:8080)
